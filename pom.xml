@@ -13,7 +13,7 @@
 
     <groupId>com.zhou</groupId>
     <artifactId>intern-helper</artifactId>
-    <version>0.14.2</version>
+    <version>0.14.3</version>
     <name>intern-helper</name>
     <description>实习投递助手：岗位库 + 话术生成 + 投递记录与统计</description>
 
@@ -40,6 +40,15 @@
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
+        </dependency>
+        <!-- P1：Flyway 管理 schema；flyway-mysql 承载 MySQL 方言（Flyway 10 起拆出） -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

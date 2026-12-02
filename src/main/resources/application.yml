@@ -17,8 +17,16 @@ spring:
       minimum-idle: 2
   jpa:
     hibernate:
-      ddl-auto: update
+      # P1：schema 由 Flyway 管理，Hibernate 只校验不改动
+      ddl-auto: validate
     open-in-view: false
+  flyway:
+    enabled: true
+    # 已有库（含数据、无 flyway_schema_history）首次启动自动 baseline，避免重复建表
+    baseline-on-migrate: true
+    baseline-version: 1
+    # 迁移脚本在交付目录 db/migration/（不在 classpath 内）
+    locations: filesystem:db/migration
     properties:
       hibernate:
         format_sql: false
@@ -37,6 +45,10 @@ app:
   import-scan-ms: 300000
   # 网页端「按网址自动取数」调用的 Node 可执行文件；留空则自动探测
   node-path: ${NODE_EXE:}
+  # P1：外部脚本目录（保留在交付包外）。相对路径基于工作目录
+  script-dir: ${SCRIPT_DIR:../打招呼脚本}
+  # 启动自检严格度：false=缺脚本仅告警不阻断；true=缺脚本/D 无法解析则启动失败
+  script-strict: ${SCRIPT_STRICT:false}
 
 # 话术生成：默认模板生成；配置 GREETING_ENGINE=AI 或 HYBRID 后启用模型润色
 greeting:

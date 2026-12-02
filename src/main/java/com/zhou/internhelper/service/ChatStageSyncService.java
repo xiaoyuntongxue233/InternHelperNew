@@ -41,6 +41,7 @@ public class ChatStageSyncService {
     private final ObjectMapper mapper = new ObjectMapper();
     private final int port;
     private final String configuredNode;
+    private final String scriptDir;
     private final JobRepository jobRepository;
     private final JobService jobService;
     private final ConcurrentHashMap<String, JobState> jobs = new ConcurrentHashMap<>();
@@ -52,10 +53,12 @@ public class ChatStageSyncService {
 
     public ChatStageSyncService(@Value("${server.port:12231}") int port,
                                 @Value("${app.node-path:}") String configuredNode,
+                                @Value("${app.script-dir:}") String scriptDir,
                                 JobRepository jobRepository,
                                 JobService jobService) {
         this.port = port;
         this.configuredNode = configuredNode;
+        this.scriptDir = scriptDir;
         this.jobRepository = jobRepository;
         this.jobService = jobService;
     }
@@ -194,11 +197,7 @@ public class ChatStageSyncService {
 
     /** 单独拆出，便于单测替换，不依赖 Node/Edge 环境 */
     protected Map<String, Object> runScript(Path jobsFile, Path outFile, Path logFile) throws Exception {
-        String script = Paths.get(System.getProperty("user.dir"), "..", "打招呼脚本", "sync_chat_stage.mjs")
-                .toAbsolutePath().normalize().toString();
-        if (!Files.exists(Paths.get(script))) {
-            throw new IllegalStateException("找不到本地会话识别脚本 sync_chat_stage.mjs");
-        }
+        String script = ScriptLocator.require(scriptDir, ScriptLocator.CHAT_STAGE_SCRIPT).toString();
         List<String> command = new ArrayList<>(List.of(
                 resolveNode(), script,
                 "--jobs", jobsFile.toString(),

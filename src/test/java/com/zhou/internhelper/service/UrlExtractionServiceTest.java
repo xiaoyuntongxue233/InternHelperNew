@@ -29,7 +29,7 @@ class UrlExtractionServiceTest {
         }
 
         StubService(Map<String, Object> result, String failure, long sleepMs) {
-            super(12231, "");
+            super(12231, "", "");
             this.result = result;
             this.failure = failure;
             this.sleepMs = sleepMs;

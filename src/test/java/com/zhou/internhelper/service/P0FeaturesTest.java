@@ -85,7 +85,7 @@ class P0FeaturesTest {
                 (proxy, method, args) -> "findByIdAndDeletedFalse".equals(method.getName())
                         ? Optional.ofNullable(store.get(args[0])) : null);
         JobService jobs = new JobService(null, null, null, null, null);
-        ChatStageSyncService service = new ChatStageSyncService(12231, "", repo, jobs);
+        ChatStageSyncService service = new ChatStageSyncService(12231, "", "", repo, jobs);
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> service.submit(List.of(2L, 3L)));
         assertTrue(error.getMessage().contains("面试中/已结束"));
@@ -100,7 +100,7 @@ class P0FeaturesTest {
 
     @Test
     void 会话阶段同步拒绝空选择() {
-        ChatStageSyncService service = new ChatStageSyncService(12231, "", null, null);
+        ChatStageSyncService service = new ChatStageSyncService(12231, "", "", null, null);
         assertThrows(IllegalArgumentException.class, () -> service.submit(List.of()));
         assertThrows(IllegalArgumentException.class, () -> service.submit(null));
     }

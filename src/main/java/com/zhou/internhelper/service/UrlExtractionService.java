@@ -42,6 +42,7 @@ public class UrlExtractionService {
     private final ObjectMapper mapper = new ObjectMapper();
     private final int port;
     private final String configuredNode;
+    private final String scriptDir;
     private final ConcurrentHashMap<String, JobState> jobs = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newFixedThreadPool(MAX_RUNNING, r -> {
         Thread t = new Thread(r, "url-extract");
@@ -50,9 +51,11 @@ public class UrlExtractionService {
     });
 
     public UrlExtractionService(@Value("${server.port:12231}") int port,
-                                @Value("${app.node-path:}") String configuredNode) {
+                                @Value("${app.node-path:}") String configuredNode,
+                                @Value("${app.script-dir:}") String scriptDir) {
         this.port = port;
         this.configuredNode = configuredNode;
+        this.scriptDir = scriptDir;
     }
 
     public record SubmitResult(String jobId, String status) {
@@ -201,11 +204,7 @@ public class UrlExtractionService {
      * 真正启动本机脚本。单独拆出来是为了单测能用子类替换，不依赖 Node/Edge 环境。
      */
     protected Map<String, Object> runScript(String url, Path out, Path shot, Path logFile) throws Exception {
-        String script = Paths.get(System.getProperty("user.dir"), "..", "打招呼脚本", "extract_job.mjs")
-                .toAbsolutePath().normalize().toString();
-        if (!Files.exists(Paths.get(script))) {
-            throw new IllegalStateException("找不到本地取数脚本 extract_job.mjs");
-        }
+        String script = ScriptLocator.require(scriptDir, ScriptLocator.EXTRACT_SCRIPT).toString();
         String node = resolveNode();
         String api = "http://127.0.0.1:" + port + "/api/jobs/extract";
         List<String> command = new ArrayList<>(List.of(
