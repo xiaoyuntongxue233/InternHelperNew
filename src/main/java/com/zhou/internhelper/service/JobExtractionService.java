@@ -29,8 +29,8 @@ public class JobExtractionService {
 
     private static final Logger log = LoggerFactory.getLogger(JobExtractionService.class);
 
-    /** 输入文本上限：过长页面会让 token 成本失控 */
-    public static final int MAX_PAGE_CHARS = 6000;
+    /** 输入文本上限：过长页面会让 token 成本失控（v0.14.1 由 6000 收敛到 3000） */
+    public static final int MAX_PAGE_CHARS = 3000;
     public static final int MAX_SKILLS = 30;
     public static final int MAX_WARNINGS = 20;
     private static final int MAX_JD = 2000;
@@ -172,6 +172,10 @@ public class JobExtractionService {
             if (message.contains("未配置")) {
                 return new Result(Draft.empty(),
                         List.of("请先在设置页配置模型接口地址、模型名和 API Key。"), false);
+            }
+            // 双保险：即使 post() 漏网，也不把上游原始 JSON / request_id 透出给用户
+            if (looksLikeRawUpstream(message)) {
+                message = "模型接口返回错误，请检查设置页的 Key 与余额";
             }
             return new Result(Draft.empty(), List.of("AI 识别失败：" + message), false);
         }
@@ -423,5 +427,14 @@ public class JobExtractionService {
     private static String safeMessage(Exception e) {
         String message = e.getMessage();
         return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
+    }
+
+    /** 识别上游原始错误特征（JSON 体、request_id、Payment Required），防止透出给用户 */
+    private static boolean looksLikeRawUpstream(String message) {
+        if (message == null) return false;
+        String lower = message.toLowerCase();
+        return lower.contains("request_id") || lower.contains("payment required")
+                || lower.contains("insufficient balance") || message.contains("{")
+                || message.contains("\"error\"");
     }
 }

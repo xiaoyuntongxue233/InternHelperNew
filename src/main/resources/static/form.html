@@ -38,9 +38,17 @@
     button.danger { background: #fff; color: #c0392b; border-color: #e0b4ae; }
     button:disabled { opacity: .5; cursor: not-allowed; }
     .msg { margin-top: 16px; padding: 12px 14px; border-radius: 8px; font-size: 13px; display: none; white-space: pre-wrap; line-height: 1.7; }
+    .msg.info { display: block; background: #eef3f7; color: #1f6f63; border: 1px solid #cfd6dd; }
     .msg.ok { display: block; background: #e8f6f0; color: #1f6f63; border: 1px solid #b7dfd1; }
     .msg.err { display: block; background: #fdeeee; color: #b33; border: 1px solid #f0c4c4; }
     .msg.warn { display: block; background: #fff8e6; color: #8a6d3b; border: 1px solid #f0e0b0; }
+    .progress-track { height: 6px; margin-top: 8px; background: #dfe6ec; border-radius: 3px; overflow: hidden; }
+    .progress-fill { height: 100%; width: 0; background: var(--primary, #1f6f63); border-radius: 3px; transition: width .4s ease; }
+    .msg.warn .progress-fill { background: #ba7517; }
+    .msg.ok .progress-fill { background: #1f9e75; }
+    .msg.err .progress-fill { background: #c0392b; }
+    #extractProgress { padding: 3px 10px; line-height: 1.3; }
+    #extractProgress .progress-track { height: 3px; margin-top: 3px; }
   </style>
   <link rel="stylesheet" href="/theme.css"/>
 </head>
@@ -55,6 +63,10 @@
   <div class="card">
     <h2 id="cardTitle">手动录入一个岗位</h2>
 
+    <div id="extractProgress" class="msg info" style="margin-bottom:10px">
+      <div id="extractProgressText">按网址识别后，进度将在此显示</div>
+      <div class="progress-track"><div id="extractProgressFill" class="progress-fill"></div></div>
+    </div>
     <details class="extract-box" id="extractBox">
       <summary>自动填充（AI）：页面文本 / 岗位网址</summary>
       <div class="body">
@@ -66,12 +78,25 @@
         </div>
 
         <hr style="border:0;border-top:1px dashed #cfd6dd;margin:16px 0">
-        <div class="hint" style="margin:0 0 8px">方式二：只贴岗位网址，由本机已登录的 Edge 打开页面取正文。遇到安全验证时请在 Edge 窗口手动完成，网页会继续等待。</div>
+        <div class="hint" style="margin:0 0 8px">方式二：只贴岗位网址，由本机已登录的 Edge 打开页面取正文。遇到安全验证时请在 Edge 窗口手动完成，请在 150 秒内完成登录认证，超时任务将自动结束。</div>
         <div class="row">
           <input id="jobUrl" type="url" placeholder="https://www.zhipin.com/job_detail/..." />
           <button type="button" class="primary" id="extractByUrlBtn" style="width:auto;white-space:nowrap">按网址识别</button>
         </div>
         <div class="hint" style="margin-top:6px">会启动本机 Edge 脚本；同时最多 2 个任务。结果只回填草稿，不自动保存。</div>
+        <div id="extractRaw" style="display:none;margin-top:10px">
+          <div id="extractShotBox" style="display:none;margin-bottom:10px">
+            <div class="hint" style="margin-bottom:6px">自动抽取未取得岗位要求，可参考页面截图定位文字。</div>
+            <img id="extractShotImg" alt="岗位页面截图" style="max-width:100%;max-height:320px;border:1px solid #cfd6dd;border-radius:6px"/>
+            <div style="margin-top:4px"><a id="extractShotLink" href="#" target="_blank" rel="noopener">打开原图</a></div>
+          </div>
+          <div class="hint" style="margin-bottom:4px">抓取原文：可框选招聘要求文字复制，或选中后一键填入「岗位要求」。</div>
+          <textarea id="extractRawText" rows="6" style="width:100%;font-size:13px" readonly></textarea>
+          <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" id="copyRawBtn">复制全文</button>
+            <button type="button" id="fillJdBtn" class="primary">将选中文字填入岗位要求</button>
+          </div>
+        </div>
       </div>
     </details>
 
@@ -351,7 +376,7 @@
     };
     document.getElementById('cancelOverwrite').onclick = () => {
       pendingDraft = null;
-      msg.className = 'msg';
+      msg.className = 'msg warn';
       msg.textContent = '已取消覆盖，原字段未改动。';
     };
   }
@@ -417,8 +442,13 @@
     document.getElementById('url').value = canonicalJobUrl(url);
     const btn = document.getElementById('extractByUrlBtn');
     btn.disabled = true;
+    document.getElementById('extractBox').open = true;
+    document.getElementById('extractRaw').style.display = 'none';
+    document.getElementById('extractProgress').className = 'msg info';
+    document.getElementById('extractProgressText').textContent = '① 打开页面 · 已用 0 秒';
+    document.getElementById('extractProgressFill').style.width = '5%';
     msg.className = 'msg';
-    msg.textContent = '正在打开页面…（若出现安全验证，请在 Edge 窗口手动完成，这里会继续等待）';
+    msg.textContent = '';
     try {
       const res = await fetch('/api/jobs/extract/url', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -436,7 +466,33 @@
 
   function pollUrlJob(jobId, btn) {
     return new Promise((resolve, reject) => {
-      const deadline = Date.now() + 200000;
+      const started = Date.now();
+      const deadline = started + 200000;
+      const bar = document.getElementById('extractProgress');
+      const barText = document.getElementById('extractProgressText');
+      const barFill = document.getElementById('extractProgressFill');
+      let stage = 1;
+      const labels = {1: '① 打开页面', 2: '② 读取正文', 3: '③ AI 识别', 4: '④ 完成'};
+      // 视觉进度：按阶段给基准值，阶段内随时间小幅推进，封顶 90%，完成才到 100%
+      const basePct = {1: 10, 2: 35, 3: 60};
+      const progressPct = (sec) => {
+        if (stage >= 4) return 100;
+        const base = basePct[stage] || 10;
+        const within = stage === 3 ? Math.min(28, sec * 1.5) : Math.min(12, sec * 4);
+        return Math.min(90, Math.round(base + within));
+      };
+      // 阶段 + 已用秒数 + 动态预估；不再承诺精确剩余秒数
+      const render = (elapsedMs) => {
+        const sec = Math.floor(elapsedMs / 1000);
+        let estimate;
+        if (sec <= 15) estimate = '预计还需约 10-20 秒';
+        else if (sec <= 40) estimate = '正在识别，通常不超过 40 秒';
+        else estimate = '可能需要安全验证，请在 Edge 窗口手动完成';
+        bar.className = 'msg info';
+        barText.textContent = labels[stage] + ' · 已用 ' + sec + ' 秒 · ' + estimate;
+        barFill.style.width = progressPct(sec) + '%';
+      };
+      const advance = (s) => { if (s > stage) stage = s; };
       const tick = async () => {
         try {
           const res = await fetch('/api/jobs/extract/url/' + encodeURIComponent(jobId));
@@ -444,7 +500,20 @@
           if (!res.ok) throw new Error(d.message || '查询任务失败');
           if (d.status === 'SUCCESS') {
             btn.disabled = false;
-            fillDraft(d.draft || {});
+            stage = 4;
+            render(Date.now() - started);
+            // 失败原因走独立进度条，不回填草稿、不填入字段
+            if (d.extractError) {
+              bar.className = 'msg err';
+              barText.textContent = '④ 失败 · 已用 ' + Math.floor((Date.now() - started) / 1000)
+                + ' 秒 · ' + d.extractError;
+            } else {
+              bar.className = 'msg ok';
+              barText.textContent = '④ 完成 · 已用 ' + Math.floor((Date.now() - started) / 1000) + ' 秒';
+              barFill.style.width = '100%';
+              fillDraft(d.draft || {});
+            }
+            showRawResult(jobId, d);
             resolve();
             return;
           }
@@ -454,16 +523,62 @@
           if (Date.now() > deadline) {
             throw new Error('等待超时，请检查 Edge 窗口是否需要手动验证');
           }
-          const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-          msg.textContent = '正在取数…（剩余约 ' + left + ' 秒；安全验证请在 Edge 窗口手动完成）';
-          setTimeout(tick, 2000);
+          const elapsed = Date.now() - started;
+          advance(elapsed > 6000 ? 3 : 2);
+          render(elapsed);
+          // 前 3 秒 300ms 快速轮询，之后 500ms
+          setTimeout(tick, elapsed < 3000 ? 300 : 500);
         } catch (e) {
           btn.disabled = false;
+          bar.className = 'msg err';
+          barText.textContent = '取数失败 · ' + (e.message || '未知错误');
           reject(e);
         }
       };
       tick();
     });
+  }
+
+  function showRawResult(jobId, d) {
+    const text = d.pageText || '';
+    const panel = document.getElementById('extractRaw');
+    if (!text && !d.screenshotReady) { panel.style.display = 'none'; return; }
+    panel.style.display = 'block';
+    const raw = document.getElementById('extractRawText');
+    raw.value = text;
+    const shotBox = document.getElementById('extractShotBox');
+    if (d.screenshotReady) {
+      const src = '/api/jobs/extract/url/' + encodeURIComponent(jobId) + '/screenshot';
+      document.getElementById('extractShotImg').src = src;
+      document.getElementById('extractShotLink').href = src;
+      shotBox.style.display = 'block';
+    } else {
+      shotBox.style.display = 'none';
+    }
+  }
+
+  function bindRawActions() {
+    const raw = document.getElementById('extractRawText');
+    document.getElementById('copyRawBtn').onclick = async () => {
+      const text = raw.value;
+      try { await navigator.clipboard.writeText(text); msg.textContent = '抓取原文已复制'; }
+      catch (_) { raw.select(); document.execCommand('copy'); msg.textContent = '抓取原文已复制'; }
+    };
+    document.getElementById('fillJdBtn').onclick = () => {
+      const picked = textSelection(raw);
+      const value = picked || raw.value.trim();
+      if (!value) { msg.className = 'msg err'; msg.textContent = '抓取原文为空'; return; }
+      document.getElementById('jdText').value = value;
+      msg.className = 'msg ok';
+      msg.textContent = picked ? '已将选中文字填入岗位要求，请核对' : '已将全文填入岗位要求，请核对后精简';
+    };
+  }
+
+  function textSelection(el) {
+    try {
+      const s = el.value.substring(el.selectionStart, el.selectionEnd);
+      return s && s.trim() ? s.trim() : '';
+    } catch (_) { return ''; }
   }
 
   async function removeJob() {
@@ -486,6 +601,7 @@
 
   document.getElementById('extractBtn').addEventListener('click', extractFromPageText);
   document.getElementById('extractByUrlBtn').addEventListener('click', extractByUrl);
+  bindRawActions();
   setSalaryType('DAILY');
   loadJob();
 </script>

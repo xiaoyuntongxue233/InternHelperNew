@@ -117,4 +117,17 @@ class JobSearchTest {
         assertDoesNotThrow(() ->
                 service.search(null, null, null, null, null, null, 100L, null, null, null, 15));
     }
+
+    @Test
+    void 筛选基础子句走多base的EXISTS() throws Exception {
+        var f = JobService.class.getDeclaredField("BASE_WHERE");
+        f.setAccessible(true);
+        String where = (String) f.get(null);
+        assertTrue(where.contains("exists (select lc.id from JobLocation"),
+                "省/市/区筛选必须包含 job_location 的 EXISTS 子查询");
+        assertTrue(where.contains("lp.province = :province"));
+        assertTrue(where.contains("lc.city = :city"));
+        assertTrue(where.contains("ld.district = :district"));
+        assertTrue(where.contains("j.province = :province"), "主表字段兜底必须保留");
+    }
 }

@@ -2,13 +2,16 @@ package com.zhou.internhelper.service;
 
 import com.zhou.internhelper.entity.ApplicationRecord;
 import com.zhou.internhelper.entity.Job;
+import com.zhou.internhelper.entity.JobLocation;
 import com.zhou.internhelper.repository.ApplicationRecordRepository;
+import com.zhou.internhelper.repository.JobLocationRepository;
 import com.zhou.internhelper.repository.JobRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +26,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -31,7 +35,8 @@ public class JobService {
     private static final Logger log = LoggerFactory.getLogger(JobService.class);
 
     /** 允许排序的字段白名单，避免前端传乱七八糟的字段进来 */
-    private static final Set<String> SORTABLE = Set.of("months", "days", "dailyMin", "dailyMax", "id", "company", "status");
+    private static final Set<String> SORTABLE = Set.of("months", "days", "dailyMin", "dailyMax",
+            "id", "company", "status", "favoriteAt");
 
     /** 旧的排序参数名兼容 → 新字段 */
     private static final Map<String, String> SORT_ALIAS = Map.of(
@@ -48,13 +53,24 @@ public class JobService {
             "3-5年", "5-10年", "3年以上", "5年以上"
     };
 
+    /**
+     * 地点筛选：主表字段匹配「首 base」，job_location 的 EXISTS 匹配「任意 base」。
+     * 两者取或：既兼容未回填的历史行，又能让华为「北京/上海/…/合肥」这类岗位在第二城市被筛出。
+     */
     private static final String BASE_WHERE = """
             where j.deleted = false
               and (:status is null or j.status = :status)
-              and (:province is null or j.province = :province)
-              and (:city is null or j.city = :city)
-              and (:district is null or j.district = :district)
+              and (:province is null or j.province = :province
+                   or exists (select lp.id from JobLocation lp
+                              where lp.jobId = j.id and lp.province = :province))
+              and (:city is null or j.city = :city
+                   or exists (select lc.id from JobLocation lc
+                              where lc.jobId = j.id and lc.city = :city))
+              and (:district is null or j.district = :district
+                   or exists (select ld.id from JobLocation ld
+                              where ld.jobId = j.id and ld.district = :district))
               and (:category is null or j.category = :category)
+              and (:favorite is null or j.favorite = :favorite)
               and (:q is null
                    or lower(j.company) like lower(concat('%', :q, '%')) escape '!'
                    or lower(j.title) like lower(concat('%', :q, '%')) escape '!')
@@ -65,15 +81,25 @@ public class JobService {
     private final MetaParser metaParser;
     private final EntityManager entityManager;
     private final ApplicationRecordRepository recordRepository;
+    private final JobLocationRepository jobLocationRepository;
 
     public JobService(JobRepository jobRepository, RegionCatalog regionCatalog,
                       MetaParser metaParser, EntityManager entityManager,
                       ApplicationRecordRepository recordRepository) {
+        this(jobRepository, regionCatalog, metaParser, entityManager, recordRepository, null);
+    }
+
+    @Autowired
+    public JobService(JobRepository jobRepository, RegionCatalog regionCatalog,
+                      MetaParser metaParser, EntityManager entityManager,
+                      ApplicationRecordRepository recordRepository,
+                      JobLocationRepository jobLocationRepository) {
         this.jobRepository = jobRepository;
         this.regionCatalog = regionCatalog;
         this.metaParser = metaParser;
         this.entityManager = entityManager;
         this.recordRepository = recordRepository;
+        this.jobLocationRepository = jobLocationRepository;
     }
 
     /**
@@ -83,6 +109,13 @@ public class JobService {
      */
     public Map<String, Object> search(String status, String province, String city, String district,
                                       String category, String q, Long cursor, Integer page,
+                                      String sort, String order, int size) {
+        return search(status, province, city, district, category, null, q,
+                cursor, page, sort, order, size);
+    }
+
+    public Map<String, Object> search(String status, String province, String city, String district,
+                                      String category, Boolean favorite, String q, Long cursor, Integer page,
                                       String sort, String order, int size) {
         // 选项 C：数值（size/page）继续宽容回落；格式类参数（sort/order）严格 400——
         // 这两个字段正常由表头点击生成，出现非法值意味着调用方写错或有探测行为。
@@ -103,6 +136,7 @@ public class JobService {
         params.put("city", blankToNull(city));
         params.put("district", blankToNull(district));
         params.put("category", blankToNull(category));
+        params.put("favorite", favorite);
         // LIKE 通配符转义：q 里的 %/_ 按字面匹配，! 作 escape 字符（避开 MySQL 反斜杠模式差异）。
         // 顺序不可颠倒：先转义 ! 本身，再转义 % 与 _。
         String qText = blankToNull(q);
@@ -259,7 +293,9 @@ public class JobService {
         // 后提交者会撞 uk_job_title_hash。当场捕获并转业务异常，避免延迟到事务提交后
         // 在 Controller 之外抛出 DataIntegrityViolationException 落到 500。
         try {
-            return jobRepository.saveAndFlush(job);
+            Job saved = jobRepository.saveAndFlush(job);
+            syncJobLocations(saved);
+            return saved;
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             throw new IllegalArgumentException("该公司的这个岗位已存在：" + job.getCompany() + " / " + job.getTitle());
         }
@@ -322,7 +358,9 @@ public class JobService {
         if (patch.getCategory() == null) {
             classify(job);
         }
-        return jobRepository.save(job);
+        Job saved = jobRepository.save(job);
+        syncJobLocations(saved);
+        return saved;
     }
 
     /** 删除岗位：软删除，保留投递记录与统计口径；清空 titleHash 释放唯一键，允许同名重建 */
@@ -336,9 +374,17 @@ public class JobService {
 
     /** 导入：按 公司+岗位 去重（含哈希），顺便拆地点、抽时长和日薪。
      *  与 create 不同：坏数据（非法枚举/越界月数天数）只跳过该条并记 warn，不中断整批。 */
-    @Transactional
     public int importJobs(List<Job> jobs) {
-        int added = 0;
+        return importJobs(jobs, false);
+    }
+
+    /**
+     * 导入岗位。overwrite=true 时，命中同公司+岗位（或 title_hash）的活跃岗位会覆盖其字段；
+     * 否则跳过。投递状态、阶段、跟进日期与投递记录不会被导入覆盖。
+     */
+    @Transactional
+    public int importJobs(List<Job> jobs, boolean overwrite) {
+        int changed = 0;
         for (Job job : jobs) {
             try {
                 validateJob(job, false);
@@ -347,8 +393,21 @@ public class JobService {
                 continue;
             }
             String hash = titleHash(job.getCompany(), job.getTitle());
-            if (jobRepository.findByTitleHashAndDeletedFalse(hash).isPresent()
-                    || jobRepository.existsByCompanyAndTitleAndDeletedFalse(job.getCompany(), job.getTitle())) {
+            Job existing = findByTitleHashOrName(hash, job.getCompany(), job.getTitle()).orElse(null);
+            if (existing != null) {
+                if (!overwrite) {
+                    continue;
+                }
+                applyImportedFields(existing, job);
+                normalizeRegion(existing);
+                applySalary(existing);
+                applyMeta(existing);
+                classify(existing);
+                existing.setStage(normalizeStage(existing.getStage()));
+                existing.touch();
+                jobRepository.save(existing);
+                syncJobLocations(existing);
+                changed++;
                 continue;
             }
             job.setTitleHash(hash);
@@ -356,10 +415,252 @@ public class JobService {
             applySalary(job);
             applyMeta(job);
             classify(job);
+            job.setStage(defaultStage(job));
             jobRepository.save(job);
-            added++;
+            syncJobLocations(job);
+            changed++;
         }
-        return added;
+        return changed;
+    }
+
+    /** 供导入预览使用：返回命中的活跃重复岗位 */
+    public Optional<Job> findDuplicate(Job job) {
+        return findByTitleHashOrName(titleHash(job.getCompany(), job.getTitle()),
+                job.getCompany(), job.getTitle());
+    }
+
+    private Optional<Job> findByTitleHashOrName(String hash, String company, String title) {
+        Optional<Job> byHash = jobRepository.findByTitleHashAndDeletedFalse(hash);
+        return byHash.isPresent() ? byHash
+                : jobRepository.findByCompanyAndTitleAndDeletedFalse(company, title);
+    }
+
+    private void applyImportedFields(Job target, Job source) {
+        target.setCompany(source.getCompany());
+        target.setTitle(source.getTitle());
+        target.setRawLocation(source.getRawLocation());
+        target.setSalary(source.getSalary());
+        target.setSalaryType(source.getSalaryType());
+        target.setSalaryMin(source.getSalaryMin());
+        target.setSalaryMax(source.getSalaryMax());
+        target.setUrl(source.getUrl());
+        target.setSkills(source.getSkills());
+        target.setJdText(source.getJdText());
+        target.setMonths(source.getMonths());
+        target.setDays(source.getDays());
+        target.setDailyMin(source.getDailyMin());
+        target.setDailyMax(source.getDailyMax());
+        target.setCategory(source.getCategory());
+    }
+
+    public String normalizeStage(String value) {
+        if ("CONTACTED".equalsIgnoreCase(value) || "INTERVIEW".equalsIgnoreCase(value)
+                || "CLOSED".equalsIgnoreCase(value)) {
+            return value.toUpperCase();
+        }
+        return "NEW";
+    }
+
+    /** 收藏 / 取消收藏；取消时清空收藏时间，保证再次收藏按最新时间排序 */
+    @Transactional
+    public Job setFavorite(Long id, boolean favorite) {
+        Job job = jobRepository.findByIdAndDeletedFalse(id)
+                .orElseThrow(() -> new IllegalArgumentException("岗位不存在"));
+        job.setFavorite(favorite);
+        job.setFavoriteAt(favorite ? LocalDateTime.now() : null);
+        job.touch();
+        return jobRepository.save(job);
+    }
+
+    /** 批量收藏 / 取消收藏；软删岗位跳过，返回实际更新条数 */
+    @Transactional
+    public int batchSetFavorite(List<Long> ids, boolean favorite) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+        int changed = 0;
+        for (Long id : ids) {
+            if (id == null) continue;
+            var existing = jobRepository.findByIdAndDeletedFalse(id);
+            if (existing.isEmpty()) continue;
+            Job job = existing.get();
+            job.setFavorite(favorite);
+            job.setFavoriteAt(favorite ? LocalDateTime.now() : null);
+            job.touch();
+            jobRepository.save(job);
+            changed++;
+        }
+        return changed;
+    }
+
+    public long countFavorites() {
+        return jobRepository.countByFavoriteTrueAndDeletedFalse();
+    }
+
+    /** 启动回填：历史数据的 stage 为空时按 status 补齐，保留已有的 INTERVIEW/CLOSED */
+    @Transactional
+    public int backfillStages() {
+        int changed = 0;
+        for (Job job : jobRepository.findAll()) {
+            if (job.getStage() != null && !job.getStage().isBlank()) {
+                continue;
+            }
+            String stage = "NEW";
+            if ("CONTACTED".equalsIgnoreCase(job.getStatus())) stage = "CONTACTED";
+            else if ("SKIPPED".equalsIgnoreCase(job.getStatus())) stage = "CLOSED";
+            job.setStage(stage);
+            job.touch();
+            jobRepository.save(job);
+            changed++;
+        }
+        return changed;
+    }
+
+    /**
+     * 启动回填：清除多 base 地址解析产生的伪区县。
+     * 判定：district 含多地址分隔符，或不以 区/县/旗 结尾。
+     * 按最新 RegionCatalog 规则重解析；rawLocation 原串保留不动。
+     */
+    public int backfillRegions() {
+        int changed = 0;
+        for (Job job : jobRepository.findAll()) {
+            String d = job.getDistrict();
+            boolean bad = d != null && (
+                    d.matches(".*[、,，/;；|].*")
+                            || !(d.endsWith("区") || d.endsWith("县") || d.endsWith("旗")));
+            if (!bad) continue;
+            normalizeRegion(job);
+            job.touch();
+            jobRepository.save(job);
+            changed++;
+        }
+        return changed;
+    }
+
+    /**
+     * 启动回填：把每个岗位 rawLocation 中的全部 base 落到 job_location。
+     * 首段与 job 表主地点一致（sortOrder=0），后续 base 依次追加。
+     * 已有行先按内容比对：一致则跳过，避免每次启动全量重写。
+     */
+    @Transactional
+    public int backfillJobLocations() {
+        if (jobLocationRepository == null) {
+            return 0;
+        }
+        int changed = 0;
+        for (Job job : jobRepository.findByDeletedFalse()) {
+            if (syncJobLocations(job)) {
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * 同步单个岗位的多 base 地点行。返回是否发生写库。
+     * create/update/import 保存后调用，保证新数据也能按第二 base 被筛到。
+     */
+    public boolean syncJobLocations(Job job) {
+        if (jobLocationRepository == null || job.getId() == null) {
+            return false;
+        }
+        String raw = job.getRawLocation();
+        if (raw == null || raw.isBlank()) {
+            raw = job.getCity();
+        }
+        List<RegionCatalog.Region> regions = regionCatalog.parseAll(raw);
+        List<JobLocation> desired = new ArrayList<>();
+        int order = 0;
+        for (RegionCatalog.Region r : regions) {
+            JobLocation loc = new JobLocation();
+            loc.setJobId(job.getId());
+            loc.setProvince(r.province());
+            loc.setCity(r.city());
+            loc.setDistrict(r.district());
+            loc.setSortOrder(order++);
+            desired.add(loc);
+        }
+        List<JobLocation> existing = jobLocationRepository.findByJobIdOrderBySortOrderAsc(job.getId());
+        if (sameLocations(existing, desired)) {
+            return false;
+        }
+        jobLocationRepository.deleteByJobId(job.getId());
+        if (!desired.isEmpty()) {
+            jobLocationRepository.saveAll(desired);
+        }
+        return true;
+    }
+
+    private boolean sameLocations(List<JobLocation> existing, List<JobLocation> desired) {
+        if (existing.size() != desired.size()) {
+            return false;
+        }
+        for (int i = 0; i < desired.size(); i++) {
+            JobLocation a = existing.get(i);
+            JobLocation b = desired.get(i);
+            if (!java.util.Objects.equals(a.getProvince(), b.getProvince())
+                    || !java.util.Objects.equals(a.getCity(), b.getCity())
+                    || !java.util.Objects.equals(a.getDistrict(), b.getDistrict())
+                    || a.getSortOrder() != b.getSortOrder()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 看板数据：活跃岗位按阶段分组前的原始列表，按跟进日期与 id 排序 */
+    public List<Job> kanbanJobs() {
+        return jobRepository.findAll().stream()
+                .filter(job -> !job.isDeleted())
+                .sorted((a, b) -> {
+                    if (a.getNextFollowAt() == null && b.getNextFollowAt() == null) {
+                        return Long.compare(b.getId(), a.getId());
+                    }
+                    if (a.getNextFollowAt() == null) return 1;
+                    if (b.getNextFollowAt() == null) return -1;
+                    int byDate = a.getNextFollowAt().compareTo(b.getNextFollowAt());
+                    return byDate != 0 ? byDate : Long.compare(b.getId(), a.getId());
+                })
+                .toList();
+    }
+
+    /** 更新单个岗位的跟进阶段与下次跟进日期 */
+    @Transactional
+    public Job updateFollowup(Long id, String stage, LocalDate nextFollowAt) {
+        Job job = jobRepository.findByIdAndDeletedFalse(id)
+                .orElseThrow(() -> new IllegalArgumentException("岗位不存在"));
+        job.setStage(normalizeStage(stage));
+        job.setNextFollowAt(nextFollowAt);
+        syncStatusFromStage(job);
+        job.touch();
+        return jobRepository.save(job);
+    }
+
+    /** 仅更新阶段，保留 nextFollowAt；供对话阶段识别结果确认后写回 */
+    @Transactional
+    public Job updateStage(Long id, String stage) {
+        Job job = jobRepository.findByIdAndDeletedFalse(id)
+                .orElseThrow(() -> new IllegalArgumentException("岗位不存在"));
+        job.setStage(normalizeStage(stage));
+        syncStatusFromStage(job);
+        job.touch();
+        return jobRepository.save(job);
+    }
+
+    private void syncStatusFromStage(Job job) {
+        // 看板 stage 是跟进真源，status 是统计粗粒度字段：INTERVIEW 归入已联系
+        if ("CLOSED".equals(job.getStage())) job.setStatus("SKIPPED");
+        else if ("CONTACTED".equals(job.getStage()) || "INTERVIEW".equals(job.getStage())) {
+            job.setStatus("CONTACTED");
+        } else {
+            job.setStatus("NEW");
+        }
+    }
+
+    private String defaultStage(Job job) {
+        if ("CONTACTED".equalsIgnoreCase(job.getStatus())) return "CONTACTED";
+        if ("SKIPPED".equalsIgnoreCase(job.getStatus())) return "CLOSED";
+        return "NEW";
     }
 
     /** 按薪资和标题判断是实习还是社招 */
@@ -618,6 +919,11 @@ public class JobService {
         }
         Job job = get(id);
         job.setStatus(status);
+        // 列表页改状态时同步看板阶段，避免 status 与 stage 长期分叉
+        if ("CONTACTED".equals(status)) job.setStage("CONTACTED");
+        else if ("SKIPPED".equals(status)) job.setStage("CLOSED");
+        else job.setStage("NEW");
+        job.touch();
         return jobRepository.save(job);
     }
 

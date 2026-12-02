@@ -33,6 +33,8 @@ public interface JobRepository extends JpaRepository<Job, Long> {
 
     long countByDeletedFalse();
 
+    long countByFavoriteTrueAndDeletedFalse();
+
     /** 省份为空的（需要回填） */
     List<Job> findByProvinceIsNullAndDeletedFalse();
 
@@ -57,9 +59,12 @@ public interface JobRepository extends JpaRepository<Job, Long> {
             select j from Job j
             where j.deleted = false
               and (:status is null or j.status = :status)
-              and (:province is null or j.province = :province)
-              and (:city is null or j.city = :city)
-              and (:district is null or j.district = :district)
+              and (:province is null or j.province = :province
+                   or exists (select lp.id from JobLocation lp where lp.jobId = j.id and lp.province = :province))
+              and (:city is null or j.city = :city
+                   or exists (select lc.id from JobLocation lc where lc.jobId = j.id and lc.city = :city))
+              and (:district is null or j.district = :district
+                   or exists (select ld.id from JobLocation ld where ld.jobId = j.id and ld.district = :district))
               and (:q is null
                    or lower(j.company) like lower(concat('%', :q, '%'))
                    or lower(j.title) like lower(concat('%', :q, '%')))
@@ -75,9 +80,12 @@ public interface JobRepository extends JpaRepository<Job, Long> {
             select j from Job j
             where j.deleted = false
               and (:status is null or j.status = :status)
-              and (:province is null or j.province = :province)
-              and (:city is null or j.city = :city)
-              and (:district is null or j.district = :district)
+              and (:province is null or j.province = :province
+                   or exists (select lp.id from JobLocation lp where lp.jobId = j.id and lp.province = :province))
+              and (:city is null or j.city = :city
+                   or exists (select lc.id from JobLocation lc where lc.jobId = j.id and lc.city = :city))
+              and (:district is null or j.district = :district
+                   or exists (select ld.id from JobLocation ld where ld.jobId = j.id and ld.district = :district))
               and (:q is null
                    or lower(j.company) like lower(concat('%', :q, '%'))
                    or lower(j.title) like lower(concat('%', :q, '%')))
@@ -96,9 +104,12 @@ public interface JobRepository extends JpaRepository<Job, Long> {
             select count(j) from Job j
             where j.deleted = false
               and (:status is null or j.status = :status)
-              and (:province is null or j.province = :province)
-              and (:city is null or j.city = :city)
-              and (:district is null or j.district = :district)
+              and (:province is null or j.province = :province
+                   or exists (select lp.id from JobLocation lp where lp.jobId = j.id and lp.province = :province))
+              and (:city is null or j.city = :city
+                   or exists (select lc.id from JobLocation lc where lc.jobId = j.id and lc.city = :city))
+              and (:district is null or j.district = :district
+                   or exists (select ld.id from JobLocation ld where ld.jobId = j.id and ld.district = :district))
               and (:q is null
                    or lower(j.company) like lower(concat('%', :q, '%'))
                    or lower(j.title) like lower(concat('%', :q, '%')))

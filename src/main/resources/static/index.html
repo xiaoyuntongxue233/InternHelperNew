@@ -8,11 +8,12 @@
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f5f7fa; color: #222; }
-    header { background: #1f6f63; color: #fff; padding: 16px 24px; display: flex; align-items: center; gap: 16px; }
-    header h1 { margin: 0; font-size: 20px; }
-    header a { color: #d8f0ea; font-size: 13px; text-decoration: none; border: 1px solid #4e8f85; padding: 5px 10px; border-radius: 6px; }
+    header { background: #1f6f63; color: #fff; padding: 13px 20px; display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; overflow-x: auto; }
+    header h1 { margin: 0; font-size: 20px; white-space: nowrap; flex-shrink: 0; }
+    header a { color: #d8f0ea; font-size: 13px; text-decoration: none; border: 1px solid #4e8f85; padding: 5px 10px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
     header a:hover { background: #2b8073; }
-    .stats { display: flex; gap: 20px; font-size: 13px; opacity: .95; flex-wrap: wrap; align-items: center; }
+    .stats-bar { background: #eef7f4; border-bottom: 1px solid #d8e6e1; padding: 8px 24px; }
+    .stats { display: flex; gap: 20px; font-size: 13px; opacity: .95; flex-wrap: wrap; align-items: center; color: #35564f; }
     .stats b { font-size: 17px; }
     .sync { margin-left: auto; font-size: 12px; opacity: .9; }
     main { padding: 18px 24px 60px; max-width: 1360px; margin: 0 auto; }
@@ -76,8 +77,11 @@
     .greet-edit { width: 100%; min-height: 42px; font-size: 13px; line-height: 1.5; padding: 6px 8px; border: 1px solid #cfd6dd; border-radius: 6px; resize: vertical; font-family: inherit; white-space: pre-wrap; }
     .hist-list { margin-top: 6px; max-height: 200px; overflow: auto; border-top: 1px dashed #cfe6df; padding-top: 6px; }
     .hist-item { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 4px 2px; border-bottom: 1px solid #eef1f4; }
-    .hist-item .hmeta { color: #889; flex: 1; }
-    .hist-item .htext { color: #445; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hist-item { flex-wrap: wrap; }
+    .hist-item .hmeta { color: #889; flex: 1 1 100%; }
+    .hist-item .htext { color: #445; flex: 1 1 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+    .hist-item .hist-actions { display: inline-flex; gap: 6px; flex: 0 0 auto; }
+    .hist-item .hist-actions button { font-size: 11px; padding: 2px 8px; }
     .kbd-hint { font-size: 11px; color: #889; }
     .shortcut-panel { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 12px; color: #556; background: #f7f9fa; border: 1px solid #e4e9ec; border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
     .shortcut-panel b { color: #334; }
@@ -125,10 +129,12 @@
   <h1>实习投递助手</h1>
   <a href="/form.html">+ 添加岗位</a>
   <a href="/profile.html">个人资料</a>
+  <a href="/kanban.html">跟进看板</a>
+  <a href="/favorites.html">☆ 收藏夹 <span class="fav-count" id="favCount">0</span></a>
   <a href="javascript:void(0)" onclick="openRecords()">投递记录</a>
   <a href="/settings.html">设置</a>
-  <div class="stats" id="stats">加载中…</div>
 </header>
+<div class="stats-bar"><div class="stats" id="stats">加载中…</div></div>
 
 <main>
   <div class="toolbar">
@@ -376,6 +382,7 @@
         <td class="muted" data-label="薪资原文">${esc(job.salary || '-')}</td>
         <td data-label="状态"><span class="tag status-tag" style="background:${st.bg}">${st.label}</span></td>
         <td data-label="操作">
+          <button class="fav-btn${job.favorite ? ' on' : ''}" data-fav-id="${job.id}" data-fav="${job.favorite ? 'true' : 'false'}" title="${job.favorite ? '取消收藏' : '收藏'}">${job.favorite ? '★' : '☆'}</button>
           <button onclick="gen(${job.id})">生成话术</button>
           <select class="status-sel" data-id="${job.id}" data-prev="${job.status || 'NEW'}" onchange="changeStatus(${job.id}, this.value)" title="更改投递状态">
             <option value="NEW" ${job.status !== 'CONTACTED' && job.status !== 'SKIPPED' ? 'selected' : ''}>未投递</option>
@@ -515,7 +522,9 @@
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: ta.value })
       });
-      toast('已保存为历史版本（' + d.length + ' 字）');
+      // 保存后自动展开并刷新历史，让刚保存的版本立即可见、可复制
+      await loadHistory(id);
+      toast('已保存为历史版本（' + d.length + ' 字），可在下方历史中复制');
     } catch (e) { toast('保存失败：' + e.message, 'err'); }
   }
 
@@ -523,6 +532,13 @@
     const box = document.getElementById('hist-' + id);
     if (!box) return;
     if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+    await loadHistory(id);
+  }
+
+  // 强制展开并（重新）加载历史列表；保存编辑后调用，确保最新版本可见
+  async function loadHistory(id) {
+    const box = document.getElementById('hist-' + id);
+    if (!box) return;
     box.style.display = 'block';
     box.textContent = '加载中…';
     try {
@@ -532,11 +548,16 @@
         <div class="hist-item">
           <span class="hmeta">${esc(String(v.createdAt || '').replace('T', ' ').slice(0, 16))} · ${esc(v.source || v.engine || '-')} · ${(v.message || '').length}字</span>
           <span class="htext" title="${esc(v.message || '')}">${esc(v.message || '')}</span>
-          <button class="use-ver" data-vtext="${esc(v.message || '')}">选用</button>
+          <span class="hist-actions">
+            <button class="copy-ver" data-vtext="${esc(v.message || '')}" title="复制该版本全文">复制</button>
+            <button class="use-ver" data-vtext="${esc(v.message || '')}" title="填入编辑框，可继续修改">选用</button>
+          </span>
         </div>`).join('');
       // 在 box 上做一次事件委托：不依赖 onclick 字符串选择器与 DOM 层级，
       // 列表重渲染后重新绑定即可始终指向当前按钮。
       box.onclick = function (e) {
+        const copyBtn = e.target.closest('.copy-ver');
+        if (copyBtn) { copyText(copyBtn.getAttribute('data-vtext') || ''); return; }
         const btn = e.target.closest('.use-ver');
         if (!btn) return;
         const ta = document.getElementById('msg-' + id);
@@ -649,10 +670,43 @@
   // 删除按钮用事件委托：公司/岗位名只作为 data-* 文本读取，不进入脚本编译，
   // 彻底消除「JS 字符串嵌进 HTML 属性」的双重解析注入面（存储型 XSS）。
   document.getElementById('rows').addEventListener('click', function (e) {
+    const fav = e.target.closest('.fav-btn');
+    if (fav) {
+      toggleFavorite(fav);
+      return;
+    }
     const btn = e.target.closest('.btn-del');
     if (!btn) return;
     removeJob(btn.dataset.id, btn.dataset.company, btn.dataset.title);
   });
+
+  async function loadFavoriteCount() {
+    try {
+      const d = await api('/api/favorites/count');
+      const el = document.getElementById('favCount');
+      if (el) el.textContent = String(d.count || 0);
+    } catch (e) { /* 角标失败不影响主流程 */ }
+  }
+
+  async function toggleFavorite(btn) {
+    const id = btn.dataset.favId;
+    const next = btn.dataset.fav !== 'true';
+    btn.disabled = true;
+    try {
+      const job = await api('/api/jobs/' + id + '/favorite', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ favorite: next })
+      });
+      btn.dataset.fav = String(!!job.favorite);
+      btn.textContent = job.favorite ? '★' : '☆';
+      btn.title = job.favorite ? '取消收藏' : '收藏';
+      btn.classList.toggle('on', !!job.favorite);
+      await loadFavoriteCount();
+      toast(job.favorite ? '已收藏' : '已取消收藏');
+    } catch (e) {
+      toast('收藏操作失败：' + e.message, 'err');
+    } finally { btn.disabled = false; }
+  }
 
   function copyGreet(id) {
     // 优先读编辑框当前值（用户可能已手动修改），与 dataset.message 保持同步
@@ -1065,6 +1119,7 @@
   (async function () {
     await initRegions();
     load(true);
+    loadFavoriteCount();
   })();
 </script>
 </body>

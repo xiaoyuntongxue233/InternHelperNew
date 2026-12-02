@@ -39,6 +39,29 @@
     .swatch.coffee { background: #6f4e37; }
     .check-line { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text, #222); cursor: pointer; }
     .check-line input { width: auto; }
+    .inline-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .import-area textarea { width: 100%; min-height: 110px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 9px 11px; border: 1px solid var(--line, #cfd6dd); border-radius: 6px; background: var(--surface, #fff); color: var(--text, #222); resize: vertical; }
+    .import-preview { margin-top: 10px; max-height: 260px; overflow: auto; }
+    .import-preview .bad { color: var(--danger, #c0392b); }
+    .import-preview .good { color: var(--primary, #1f6f63); }
+    .tpl-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .tpl-item { display: flex; gap: 6px; align-items: center; border: 1px solid var(--line, #cfd6dd); border-radius: 6px; padding: 5px 8px; font-size: 12px; background: var(--surface, #fff); cursor: pointer; }
+    .tpl-item:hover { border-color: var(--primary, #1f6f63); }
+    .tpl-item.active { border-color: var(--primary, #1f6f63); color: var(--primary, #1f6f63); }
+    .tpl-item button { font-size: 11px; padding: 2px 6px; }
+    .tpl-picker { position: relative; display: inline-block; }
+    .tpl-picker-trigger { font-size: 12px; padding: 4px 10px; }
+    .tpl-picker-panel { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; width: 380px; max-width: 86vw; background: var(--surface, #fff); border: 1px solid var(--line, #cfd6dd); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.16); padding: 8px; }
+    .tpl-picker-panel[hidden] { display: none; }
+    .tpl-picker-search { width: 100%; box-sizing: border-box; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line, #cfd6dd); border-radius: 6px; background: var(--surface, #fff); color: var(--text, #222); margin-bottom: 6px; }
+    .tpl-picker-list { max-height: 280px; overflow: auto; }
+    .tpl-slot { display: block; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 6px; padding: 5px 7px; background: transparent; cursor: pointer; }
+    .tpl-slot:hover, .tpl-slot:focus { background: var(--soft, #f3f7f6); }
+    .tpl-slot b { font-size: 12px; color: var(--primary, #1f6f63); }
+    .tpl-slot .code { font-size: 11px; color: var(--muted, #667); margin-left: 6px; font-family: ui-monospace, Consolas, monospace; }
+    .tpl-slot .desc { display: block; font-size: 11px; color: var(--muted, #667); margin-top: 2px; line-height: 1.4; }
+    .tpl-picker-empty { font-size: 12px; color: var(--muted, #667); padding: 8px 6px; }
+    .tpl-preview { margin-top: 10px; padding: 9px 11px; border: 1px dashed var(--line, #cfd6dd); border-radius: 6px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; min-height: 38px; }
     .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #e8f3f0; color: #1f6f63; }
     .bar { height: 10px; background: #eef1f4; border-radius: 6px; overflow: hidden; margin: 8px 0 4px; }
     .bar > i { display: block; height: 100%; background: #1f6f63; }
@@ -67,7 +90,9 @@
   <h1>设置</h1>
   <a href="/">← 岗位列表</a>
   <a href="/profile.html">个人资料</a>
-  <span class="version" id="appVersion">当前版本 v0.12.2</span>
+  <a href="/kanban.html">跟进看板</a>
+  <a href="/favorites.html">☆ 收藏夹</a>
+  <span class="version" id="appVersion">当前版本 v0.14.2</span>
   <button class="primary save" onclick="save()" id="btnSave">保存设置</button>
 </header>
 
@@ -92,6 +117,60 @@
     </div>
 
     <div class="card">
+      <h2>数据备份</h2>
+      <div class="row"><label>备份文件</label>
+        <div class="inline-actions">
+          <button onclick="downloadBackup()">下载备份 JSON</button>
+          <label class="check-line"><input type="file" id="restoreFile" accept="application/json,.json" onchange="restoreBackup(this)"/> 选择备份并恢复</label>
+        </div>
+      </div>
+      <div class="hint">备份包含岗位、投递记录、设置、话术版本与用量。恢复采用覆盖/补齐方式，不会删除备份之后新增的数据。备份文件含加密后的 API Key，请私密保存。</div>
+    </div>
+
+    <div class="card">
+      <h2>数据导入</h2>
+      <div class="import-area">
+        <textarea id="importJson" placeholder='粘贴岗位 JSON，例如 {"jobs":[{"company":"...","title":"..."}]}'></textarea>
+        <div class="inline-actions" style="margin-top:8px">
+          <button onclick="previewImport()">预览</button>
+          <button class="primary" onclick="confirmImport()">确认导入</button>
+          <label class="check-line"><input type="checkbox" id="overwriteSame"/> 覆盖同名岗位（不覆盖投递状态与跟进日期）</label>
+        </div>
+        <div class="hint">预览只分类不写库；「覆盖同名岗位」会按公司+岗位匹配并更新岗位字段。</div>
+        <div class="import-preview" id="importPreview"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>自定义模板</h2>
+      <div id="templateList" class="tpl-list"><span class="hint">加载中…</span></div>
+      <div class="row"><label>模板名称</label><input type="text" id="tplName" placeholder="例如：简洁面试版" maxlength="64"/></div>
+      <div class="row"><label>模板正文</label>
+        <textarea id="tplContent" rows="5" placeholder="您好，我是{{school}}{{grade}}。本人{{skillClause}}可连续实习{{months}}个月，每周{{days}}天。"></textarea>
+      </div>
+      <div class="row"><label>可用变量</label>
+        <div class="tpl-picker">
+          <button type="button" id="tplSlotToggle" class="tpl-picker-trigger" aria-expanded="false">选择变量插入 ▾</button>
+          <div id="tplSlotPanel" class="tpl-picker-panel" hidden>
+            <input type="text" id="tplSlotSearch" class="tpl-picker-search" placeholder="搜索中文名或变量名，如：实习月数 / months" aria-label="搜索可用变量"/>
+            <div id="tplSlots" class="tpl-picker-list"></div>
+            <div id="tplSlotEmpty" class="tpl-picker-empty" hidden>无匹配变量</div>
+          </div>
+        </div>
+      </div>
+      <div class="row"><label>预览 / 保存</label>
+        <div class="inline-actions">
+          <input type="number" id="tplPreviewJobId" placeholder="岗位ID（可选）" style="width:130px"/>
+          <button onclick="previewTemplate()">预览</button>
+          <button class="primary" onclick="saveTemplate()">保存模板</button>
+          <button onclick="newTemplate()">新建</button>
+        </div>
+      </div>
+      <div class="hint">内置模板只读；自定义模板需包含身份变量，不得写死月数/天数。选中自定义模板后，其优先级高于个人资料页的句式。</div>
+      <div class="tpl-preview" id="tplPreview">预览结果会显示在这里。</div>
+    </div>
+
+    <div class="card">
       <h2>生成引擎</h2>
       <div class="row"><label>生成模式</label>
         <select id="engine">
@@ -107,7 +186,7 @@
           <option value="free">AI自由生成（无模板）</option>
         </select>
         <div></div>
-        <div class="hint">个人资料页若已选句式，以个人资料为准；这里只作为未设置时的默认值。“AI自由生成”由 AI 设计表达、系统回填事实，需开启 AI / HYBRID 模式。</div>
+        <div class="hint">内置 concise / formal 仍受个人资料页句式覆盖；自定义模板优先级更高。“AI自由生成”由 AI 设计表达、系统回填事实，需开启 AI / HYBRID 模式。</div>
       </div>
       <div class="row"><label>AI 自动回退</label>
         <select id="autoFallback">
@@ -203,7 +282,7 @@
 
 <script>
   const PRICE_FIELDS = ['priceInputPer1m','priceInputCacheHitPer1m','priceInputCacheMissPer1m','priceOutputPer1m'];
-  const APP_VERSION = '0.12.2';
+  const APP_VERSION = '0.14.2';
   function $(id) { return document.getElementById(id); }
   $('appVersion').textContent = '当前版本 v' + APP_VERSION;
 
@@ -245,6 +324,198 @@
     return data;
   }
 
+  async function downloadBackup() {
+    try {
+      const res = await fetch('/api/backup');
+      if (!res.ok) throw new Error('备份失败 ' + res.status);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'intern-helper-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast('备份已下载');
+    } catch (e) { toast('备份失败：' + e.message); }
+  }
+
+  async function restoreBackup(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (!confirm('恢复会覆盖同名记录并补回缺失数据，不会删除备份之后新增的数据。确定继续？')) {
+      input.value = '';
+      return;
+    }
+    try {
+      const payload = JSON.parse(await file.text());
+      const r = await api('/api/backup/restore', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const total = Object.values(r.restored || {}).reduce((a, b) => a + b, 0);
+      toast('恢复完成，共处理 ' + total + ' 条记录');
+    } catch (e) { toast('恢复失败：' + e.message); }
+    finally { input.value = ''; }
+  }
+
+  function parseImportBody() {
+    const raw = $('importJson').value.trim();
+    if (!raw) throw new Error('请先粘贴岗位 JSON');
+    const body = JSON.parse(raw);
+    if (!body || (!Array.isArray(body) && !Array.isArray(body.jobs))) {
+      throw new Error('JSON 需要是数组或包含 jobs 数组');
+    }
+    return body;
+  }
+
+  async function previewImport() {
+    try {
+      const r = await api('/api/import/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parseImportBody())
+      });
+      const rows = (r.items || []).map(item =>
+        '<tr><td>' + esc(item.company) + '</td><td>' + esc(item.title) + '</td><td>' + esc(item.salary || '')
+        + '</td><td class="' + (item.status === 'conflict' ? 'bad' : 'good') + '">'
+        + (item.status === 'conflict' ? '已存在，可覆盖 #' + esc(item.existingId) : '新增') + '</td></tr>').join('');
+      $('importPreview').innerHTML = '<div class="hint">共 ' + r.received + ' 条：新增 ' + r.add
+        + '，冲突 ' + r.conflict + '，无效 ' + r.invalid + '</div>'
+        + '<table><thead><tr><th>公司</th><th>岗位</th><th>薪资</th><th>结果</th></tr></thead><tbody>'
+        + rows + '</tbody></table>';
+    } catch (e) { $('importPreview').textContent = '预览失败：' + e.message; }
+  }
+
+  async function confirmImport() {
+    try {
+      const overwrite = $('overwriteSame').checked;
+      const r = await api('/api/import/jobs?overwrite=' + overwrite, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parseImportBody())
+      });
+      toast('导入完成：新增/更新 ' + r.added + '，跳过 ' + r.skipped + '，无效 ' + r.invalid);
+      await previewImport();
+    } catch (e) { toast('导入失败：' + e.message); }
+  }
+
+  let editingTemplateCode = null;
+  let templateSlots = [];
+  let templateContents = {};
+
+  async function loadTemplates(selected) {
+    try {
+      const d = await api('/api/greeting-templates');
+      templateSlots = d.slotViews || (d.slots || []).map(s => ({ name: s, label: s, desc: '' }));
+      templateContents = {};
+      (d.templates || []).forEach(t => { templateContents[t.code] = t.content || ''; });
+      const select = $('template');
+      const previous = selected || select.value || 'concise';
+      const custom = (d.templates || []).filter(t => t.source === 'CUSTOM');
+      select.innerHTML = '<option value="concise">简洁</option>'
+        + '<option value="formal">正式</option>'
+        + custom.map(t => '<option value="' + esc(t.code) + '">' + esc(t.name) + '</option>').join('')
+        + '<option value="free">AI自由生成（无模板）</option>';
+      select.value = custom.some(t => t.code === previous) || ['concise','formal','free'].includes(previous)
+        ? previous : 'concise';
+      renderTemplateList(d.templates || [], select.value);
+      renderSlots();
+    } catch (e) {
+      $('templateList').textContent = '模板加载失败：' + e.message;
+    }
+  }
+
+  function renderTemplateList(list, active) {
+    $('templateList').innerHTML = list.map(t => {
+      const actions = t.editable
+        ? '<button data-tpl-action="edit" data-code="' + esc(t.code) + '">编辑</button>'
+          + '<button data-tpl-action="default" data-code="' + esc(t.code) + '">设为默认</button>'
+          + '<button data-tpl-action="delete" data-code="' + esc(t.code) + '">删除</button>'
+        : '';
+      return '<span class="tpl-item' + (t.code === active ? ' active' : '') + '"'
+        + ' data-view-code="' + esc(t.code) + '" data-view-name="' + esc(t.name) + '"'
+        + ' title="点击查看模板正文">'
+        + '<b>' + esc(t.name) + '</b><span class="hint">' + esc(t.code) + '</span>' + actions + '</span>';
+    }).join('');
+  }
+
+  function renderSlots(keyword) {
+    const kw = (keyword || '').trim().toLowerCase();
+    const list = templateSlots.filter(v =>
+      !kw || (v.name || '').toLowerCase().includes(kw) || (v.label || '').toLowerCase().includes(kw)
+        || (v.desc || '').toLowerCase().includes(kw));
+    $('tplSlots').innerHTML = list.map(v =>
+      '<button type="button" class="tpl-slot" data-slot="' + esc(v.name) + '" title="插入 {{' + esc(v.name) + '}}">'
+      + '<b>' + esc(v.label || v.name) + '</b><span class="code">' + esc(v.name) + '</span>'
+      + '<span class="desc">' + esc(v.desc || '') + '</span></button>').join('');
+    $('tplSlotEmpty').hidden = list.length > 0;
+  }
+
+  function insertSlot(slot) {
+    const box = $('tplContent');
+    const token = '{{' + slot + '}}';
+    const start = box.selectionStart == null ? box.value.length : box.selectionStart;
+    const end = box.selectionEnd == null ? box.value.length : box.selectionEnd;
+    box.value = box.value.slice(0, start) + token + box.value.slice(end);
+    box.focus();
+    box.selectionStart = box.selectionEnd = start + token.length;
+  }
+
+  function setEditor(code, name, content) {
+    editingTemplateCode = code || null;
+    $('tplName').value = name || '';
+    $('tplContent').value = content || '';
+    $('tplPreview').textContent = '预览结果会显示在这里。';
+  }
+
+  function newTemplate() { setEditor(null, '', ''); }
+
+  function viewTemplateBody(code, name) {
+    if (code === 'free') {
+      $('tplPreview').textContent = '「' + (name || 'AI自由生成') + '」无固定模板正文：由 AI 根据岗位与资料自由生成话术。';
+      return;
+    }
+    const content = templateContents[code];
+    $('tplPreview').textContent = '【' + (name || code) + ' · 模板正文】\n'
+      + (content || '（该模板暂无正文）');
+  }
+
+  async function saveTemplate() {
+    const body = { name: $('tplName').value.trim(), content: $('tplContent').value.trim() };
+    const editing = !!editingTemplateCode;
+    const path = editing ? '/api/greeting-templates/' + encodeURIComponent(editingTemplateCode) : '/api/greeting-templates';
+    try {
+      const saved = await api(path, {
+        method: editing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      await loadTemplates(saved.code);
+      setEditor(saved.code, saved.name, saved.content);
+      toast('模板已保存：' + saved.name);
+    } catch (e) { toast('保存失败：' + e.message); }
+  }
+
+  async function previewTemplate() {
+    const code = editingTemplateCode || $('template').value;
+    if (!code || !code.startsWith('custom_')) { toast('请先保存自定义模板再预览'); return; }
+    const body = {};
+    const jobId = $('tplPreviewJobId').value.trim();
+    if (jobId) body.jobId = Number(jobId);
+    try {
+      const r = await api('/api/greeting-templates/' + encodeURIComponent(code) + '/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      $('tplPreview').textContent = r.rendered || '';
+    } catch (e) { $('tplPreview').textContent = '预览失败：' + e.message; }
+  }
+
+  async function deleteTemplate(code) {
+    if (!confirm('确定删除自定义模板 ' + code + ' 吗？')) return;
+    try {
+      await api('/api/greeting-templates/' + encodeURIComponent(code), { method: 'DELETE' });
+      if (editingTemplateCode === code) newTemplate();
+      await loadTemplates($('template').value === code ? 'concise' : $('template').value);
+      toast('模板已删除');
+    } catch (e) { toast('删除失败：' + e.message); }
+  }
+
   function fillSettings(s) {
     $('engine').value = s.engine || 'RULE';
     $('template').value = s.template || 'concise';
@@ -280,6 +551,7 @@
       const d = await api('/api/settings');
       fillSettings(d.settings);
       fillQuota(d.quota);
+      await loadTemplates(d.settings.template);
       await loadLen();
       await loadUsage();
     } catch (e) { toast('读取失败：' + e.message); }
@@ -398,6 +670,54 @@
     $('freeRiskMask').style.display = 'none';
   }
   document.addEventListener('DOMContentLoaded', function () {
+    $('templateList').addEventListener('click', function (e) {
+      const btn = e.target.closest && e.target.closest('[data-tpl-action]');
+      if (!btn) {
+        // 点击模板项本身：展示该模板正文（内置模板只读，不进入编辑）
+        const item = e.target.closest && e.target.closest('.tpl-item[data-view-code]');
+        if (item) viewTemplateBody(item.dataset.viewCode, item.dataset.viewName);
+        return;
+      }
+      const code = btn.dataset.code;
+      const action = btn.dataset.tplAction;
+      if (action === 'edit') {
+        const item = (btn.closest('.tpl-item') || {});
+        const name = item.querySelector('b') ? item.querySelector('b').textContent : '';
+        const content = templateContents[code] || '';
+        setEditor(code, name, content);
+      } else if (action === 'default') {
+        $('template').value = code;
+        toast('已设为默认模板，请点击「保存设置」生效');
+      } else if (action === 'delete') {
+        deleteTemplate(code);
+      }
+    });
+    $('tplSlots').addEventListener('click', function (e) {
+      const btn = e.target.closest && e.target.closest('[data-slot]');
+      if (btn) {
+        insertSlot(btn.dataset.slot);
+        $('tplSlotPanel').hidden = true;
+        $('tplSlotToggle').setAttribute('aria-expanded', 'false');
+      }
+    });
+    $('tplSlotToggle').addEventListener('click', function (e) {
+      e.stopPropagation();
+      const panel = $('tplSlotPanel');
+      const willOpen = panel.hidden;
+      panel.hidden = !willOpen;
+      $('tplSlotToggle').setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (willOpen) {
+        $('tplSlotSearch').value = '';
+        renderSlots('');
+        $('tplSlotSearch').focus();
+      }
+    });
+    $('tplSlotSearch').addEventListener('input', function () { renderSlots(this.value); });
+    $('tplSlotPanel').addEventListener('click', function (e) { e.stopPropagation(); });
+    document.addEventListener('click', function () {
+      $('tplSlotPanel').hidden = true;
+      $('tplSlotToggle').setAttribute('aria-expanded', 'false');
+    });
     const mask = $('freeRiskMask');
     // 点遮罩空白处关闭；点弹窗内部不关闭
     mask.addEventListener('click', function (e) { if (e.target === mask) closeFreeRisk(); });

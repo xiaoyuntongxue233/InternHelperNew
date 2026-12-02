@@ -12,7 +12,6 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +27,8 @@ public class SettingsService {
     private static final BigDecimal MILLION = BigDecimal.valueOf(1_000_000);
 
     private static final String BYO_KEY = "ai.byo-api-key";
+    /** 显式清空 Key 的开关字段；与「apiKey 留空」区分，避免误清 */
+    private static final String CLEAR_API_KEY = "clearApiKey";
     private static final String THEME_KEY = "ui.theme";
     private static final String FOLLOW_THEME_KEY = "ui.follow-system-theme";
     private static final List<String> THEMES = List.of("grass", "blue", "dark", "coffee");
@@ -37,17 +38,26 @@ public class SettingsService {
     private final BillingProperties billing;
     private final GreetingProperties greeting;
     private final SecretCipher cipher;
+    private final GreetingTemplateService templates;
 
     private volatile SettingsSnapshot snapshot;
 
     public SettingsService(AppSettingRepository repository, AiProperties ai,
                            BillingProperties billing, GreetingProperties greeting,
                            SecretCipher cipher) {
+        this(repository, ai, billing, greeting, cipher, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SettingsService(AppSettingRepository repository, AiProperties ai,
+                           BillingProperties billing, GreetingProperties greeting,
+                           SecretCipher cipher, GreetingTemplateService templates) {
         this.repository = repository;
         this.ai = ai;
         this.billing = billing;
         this.greeting = greeting;
         this.cipher = cipher;
+        this.templates = templates;
     }
 
     @PostConstruct
@@ -136,11 +146,21 @@ public class SettingsService {
         if (patch == null || patch.isEmpty()) {
             throw new IllegalArgumentException("没有需要保存的设置");
         }
+        // 显式清空开关：只有 clearApiKey=true 才清空；apiKey 传空串一律视为「不修改」，
+        // 与前端 collect() 的「留空不发送」语义一致，避免脚本/接口调用误删原 Key。
+        boolean clearKey = Boolean.parseBoolean(String.valueOf(patch.get(CLEAR_API_KEY)));
         patch.forEach((rawKey, value) -> {
+            if (CLEAR_API_KEY.equals(rawKey)) {
+                return;
+            }
             String key = canonicalKey(rawKey);
+            String stored = value == null ? "" : String.valueOf(value);
+            // apiKey 空值跳过：既不覆盖也不清空，保持原值
+            if (BYO_KEY.equals(key) && !StringUtils.hasText(stored)) {
+                return;
+            }
             AppSetting row = repository.findById(key)
                     .orElseGet(() -> new AppSetting(key, null));
-            String stored = value == null ? "" : String.valueOf(value);
             // 入库的 API Key 加密保存，数据库里看不到明文
             if (BYO_KEY.equals(key)) {
                 stored = cipher.encrypt(stored);
@@ -148,6 +168,12 @@ public class SettingsService {
             row.setSettingValue(stored);
             repository.save(row);
         });
+        if (clearKey) {
+            AppSetting row = repository.findById(BYO_KEY)
+                    .orElseGet(() -> new AppSetting(BYO_KEY, null));
+            row.setSettingValue("");
+            repository.save(row);
+        }
         refresh();
         return snapshot;
     }
@@ -187,6 +213,14 @@ public class SettingsService {
             throw new IllegalArgumentException("没有需要保存的设置");
         }
         for (Map.Entry<String, Object> e : patch.entrySet()) {
+            // clearApiKey 是操作开关而非持久化设置项，单独放行
+            if (CLEAR_API_KEY.equals(e.getKey())) {
+                String flag = e.getValue() == null ? "" : String.valueOf(e.getValue()).toLowerCase();
+                if (!flag.isEmpty() && !flag.equals("true") && !flag.equals("false")) {
+                    throw new IllegalArgumentException("clearApiKey 只能是 true / false");
+                }
+                continue;
+            }
             String key = canonicalKey(e.getKey());
             String value = e.getValue() == null ? "" : String.valueOf(e.getValue());
             switch (key) {
@@ -196,8 +230,11 @@ public class SettingsService {
                     }
                 }
                 case "greeting.template" -> {
-                    if (!List.of("concise", "formal", "free").contains(value.toLowerCase())) {
-                        throw new IllegalArgumentException("模板只能是 concise / formal / free");
+                    String templateId = value.trim().toLowerCase();
+                    boolean valid = List.of("concise", "formal", "free").contains(templateId)
+                            || (templates != null && templates.isValidTemplateId(templateId));
+                    if (!valid) {
+                        throw new IllegalArgumentException("模板只能是 concise / formal / free 或已存在的自定义模板");
                     }
                 }
                 case "greeting.auto-fallback" -> {
@@ -212,15 +249,8 @@ public class SettingsService {
                 }
                 case "ai.base-url" -> {
                     if (StringUtils.hasText(value)) {
-                        try {
-                            URI uri = URI.create(value);
-                            String scheme = uri.getScheme();
-                            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
-                                throw new IllegalArgumentException();
-                            }
-                        } catch (Exception ex) {
-                            throw new IllegalArgumentException("Base URL 必须是 http 或 https 地址");
-                        }
+                        // C-1：只查 scheme 不够，必须校验主机，拒绝内网/回环/元数据地址
+                        SafeUrlValidator.validateAiBaseUrl(value, ai.getAllowedHosts());
                     }
                 }
                 case "ai.model" -> {
@@ -306,8 +336,11 @@ public class SettingsService {
     }
 
     private String normalizeTemplate(String value) {
-        if ("formal".equalsIgnoreCase(value)) return "formal";
-        if ("free".equalsIgnoreCase(value)) return "free";
+        if (value == null) return "concise";
+        String id = value.trim().toLowerCase();
+        if ("formal".equals(id)) return "formal";
+        if ("free".equals(id)) return "free";
+        if (templates != null && templates.isValidTemplateId(id)) return id;
         return "concise";
     }
 

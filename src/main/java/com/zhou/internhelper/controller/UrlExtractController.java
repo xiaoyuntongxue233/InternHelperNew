@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -48,6 +50,17 @@ public class UrlExtractController {
         map.put("status", result.status());
         map.put("draft", result.draft() == null ? Map.of() : result.draft());
         map.put("message", result.message());
+        map.put("pageText", result.pageText());
+        map.put("jdLocated", result.jdLocated());
+        map.put("screenshotReady", result.screenshotReady());
+        map.put("extractError", result.extractError());
         return map;
+    }
+
+    /** 兜底截图（仅当该任务生成过截图且未过期），供人工参考岗位要求 */
+    @GetMapping(value = "/{jobId}/screenshot", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<byte[]> screenshot(@PathVariable String jobId) {
+        byte[] png = service.screenshot(jobId);
+        return png == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(png);
     }
 }

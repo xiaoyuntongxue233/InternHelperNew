@@ -19,11 +19,18 @@ public class ImportController {
         this.importService = importService;
     }
 
+    /** 导入预览：只分类，不写库 */
+    @PostMapping("/preview")
+    public Map<String, Object> preview(@RequestBody JsonNode body) {
+        return importService.preview(body);
+    }
+
     /** 手动导入（页面按钮 / curl 都走这里） */
     @PostMapping("/jobs")
     public Map<String, Object> importJobs(@RequestBody JsonNode body,
-                                          @RequestParam(defaultValue = "manual") String source) {
-        ImportBatch batch = importService.importJson(body, source, "MANUAL");
+                                          @RequestParam(defaultValue = "manual") String source,
+                                          @RequestParam(defaultValue = "false") boolean overwrite) {
+        ImportBatch batch = importService.importJson(body, source, "MANUAL", overwrite);
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("batchId", batch.getId());
         map.put("received", batch.getReceived());

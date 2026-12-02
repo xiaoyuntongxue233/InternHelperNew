@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>投递跟进看板 · 实习投递助手</title>
+  <script src="/theme.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "Microsoft YaHei", sans-serif; background: var(--bg, #f5f7fa); color: var(--text, #222); }
+    header { background: var(--primary, #1f6f63); color: var(--on-primary, #fff); padding: 14px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 19px; }
+    header a { color: var(--header-link, #d8f0ea); font-size: 13px; text-decoration: none; border: 1px solid var(--header-link-border, #4e8f85); padding: 5px 10px; border-radius: 6px; }
+    main { padding: 18px 24px 60px; }
+    .tip { font-size: 12px; color: var(--muted, #667); margin-bottom: 12px; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    .toolbar button { font-size: 13px; padding: 7px 10px; border: 1px solid var(--line, #cfd6dd); border-radius: 6px; background: var(--surface, #fff); color: var(--text, #222); cursor: pointer; }
+    .toolbar button.primary { background: var(--primary, #1f6f63); color: var(--on-primary, #fff); border-color: var(--primary, #1f6f63); }
+    .preview { margin-bottom: 14px; background: var(--surface, #fff); border: 1px solid var(--line, #dfe6eb); border-radius: 8px; padding: 12px; }
+    .preview h3 { margin: 0 0 8px; font-size: 14px; color: var(--primary, #1f6f63); }
+    .preview table { width: 100%; border-collapse: collapse; }
+    .preview th, .preview td { padding: 6px 8px; border-bottom: 1px solid var(--line-soft, #eef1f4); font-size: 12px; text-align: left; vertical-align: top; }
+    .preview th { background: var(--soft, #eef7f4); }
+    .preview select { font-size: 12px; padding: 4px 6px; border: 1px solid var(--line, #cfd6dd); border-radius: 5px; background: var(--surface, #fff); color: var(--text, #222); }
+    .badge { display: inline-block; padding: 1px 6px; border-radius: 9px; font-size: 11px; background: var(--soft, #eef7f4); color: var(--primary, #1f6f63); }
+    .badge.low { color: var(--muted, #667); }
+    .board { display: grid; grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 14px; align-items: start; }
+    @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(230px, 1fr)); } }
+    @media (max-width: 640px) { .board { grid-template-columns: 1fr; } }
+    .col { background: var(--soft, #eef7f4); border: 1px solid var(--accent-border, #a9cfc6); border-radius: 10px; padding: 12px; min-height: 180px; }
+    .col-head { margin-bottom: 10px; }
+    .col-title { display: flex; justify-content: space-between; align-items: center; font-size: 15px; font-weight: 600; color: var(--primary, #1f6f63); margin-bottom: 6px; }
+    .col-search-wrap { display: flex; gap: 4px; }
+    .col-search { flex: 1; min-width: 0; font-size: 12px; padding: 5px 7px; border: 1px solid var(--line, #cfd6dd); border-radius: 5px; background: var(--surface, #fff); color: var(--text, #222); }
+    .col-clear { font-size: 12px; padding: 4px 7px; border: 1px solid var(--line, #cfd6dd); border-radius: 5px; background: var(--surface, #fff); color: var(--muted, #667); cursor: pointer; }
+    .col-empty { padding-top: 6px; }
+    .job { background: var(--surface, #fff); border: 1px solid var(--line, #dfe6eb); border-radius: 8px; padding: 10px; margin-bottom: 10px; box-shadow: 0 1px 4px var(--shadow, rgba(0,0,0,.08)); }
+    .job.overdue { border-left: 4px solid var(--danger, #c0392b); }
+    .job .title { font-weight: 600; font-size: 14px; line-height: 1.4; }
+    .job .meta { font-size: 12px; color: var(--muted, #667); margin: 4px 0 8px; }
+    .job .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .job select, .job input[type=date] { font-size: 12px; padding: 5px 6px; border: 1px solid var(--line, #cfd6dd); border-radius: 5px; background: var(--surface, #fff); color: var(--text, #222); }
+    .job button { font-size: 12px; padding: 5px 9px; border: 1px solid var(--line, #cfd6dd); border-radius: 5px; background: var(--surface, #fff); color: var(--text, #222); cursor: pointer; }
+    .job button.primary { background: var(--primary, #1f6f63); color: var(--on-primary, #fff); border-color: var(--primary, #1f6f63); }
+    .due { font-size: 12px; margin-top: 6px; color: var(--muted, #667); }
+    .due.overdue { color: var(--danger, #c0392b); font-weight: 600; }
+    .toast { position: fixed; right: 20px; bottom: 20px; background: var(--primary, #1f6f63); color: var(--on-primary, #fff); padding: 10px 16px; border-radius: 6px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 60; }
+    .toast.show { opacity: 1; }
+  </style>
+  <link rel="stylesheet" href="/theme.css"/>
+</head>
+<body>
+<header>
+  <h1>投递跟进看板</h1>
+  <a href="/">← 岗位列表</a>
+  <a href="/form.html">+ 添加岗位</a>
+  <a href="/favorites.html">☆ 收藏夹</a>
+  <a href="/settings.html">设置</a>
+</header>
+<main>
+  <div class="tip">阶段与下次跟进日期保存在本系统；设置后返回列表页仍会保留。逾期未跟进的岗位会标红。</div>
+  <div class="toolbar">
+    <button class="primary" id="syncBtn" onclick="syncSelected()">标记已联系并同步阶段</button>
+    <button onclick="toggleAllSelection()">全选 / 取消</button>
+    <span class="tip" style="margin:0">最多 10 个岗位；只读取本机已登录会话，预览阶段不修改岗位，确认后才写回。</span>
+  </div>
+  <div class="preview" id="previewBox" style="display:none"></div>
+  <div class="board" id="board">加载中…</div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+  const LABELS = { NEW: '待投递', CONTACTED: '已联系', INTERVIEW: '面试中', CLOSED: '已结束' };
+  const currentJobs = new Map();
+  const filters = { NEW: '', CONTACTED: '', INTERVIEW: '', CLOSED: '' };
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 1800);
+  }
+  async function api(path, options) {
+    const res = await fetch(path, options);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || ('请求失败 ' + res.status));
+    return data;
+  }
+  function card(job, today) {
+    const due = job.nextFollowAt || '';
+    const overdue = due && due < today;
+    const options = Object.entries(LABELS).map(([k, v]) =>
+      '<option value="' + k + '"' + (job.stage === k ? ' selected' : '') + '>' + v + '</option>').join('');
+    const searchText = [job.company, job.title, job.province, job.city, job.district,
+      job.rawLocation, job.salary, job.skills].filter(Boolean).join(' ').toLowerCase();
+    const locked = job.stage === 'INTERVIEW' || job.stage === 'CLOSED';
+    const checkLabel = locked
+      ? '<label class="row" style="margin-bottom:6px;color:var(--muted,#667)"><input type="checkbox" disabled title="面试中/已结束不参与同步"/> 该阶段不参与同步</label>'
+      : '<label class="row" style="margin-bottom:6px"><input type="checkbox" class="job-check" data-id="' + job.id + '"/> 选中同步</label>';
+    return '<div class="job' + (overdue ? ' overdue' : '') + '" data-search="' + esc(searchText) + '">'
+      + checkLabel
+      + '<div class="title">' + esc(job.company) + ' · ' + esc(job.title) + '</div>'
+      + '<div class="meta">' + esc(job.province || '') + esc(job.city || '') + ' · ' + esc(job.salary || '薪资未填') + '</div>'
+      + '<div class="row"><select id="stage-' + job.id + '">' + options + '</select>'
+      + '<input type="date" id="due-' + job.id + '" value="' + esc(due) + '"/>'
+      + '<button class="primary" onclick="saveFollow(' + job.id + ')">保存</button></div>'
+      + '<div class="due' + (overdue ? ' overdue' : '') + '">' + (due ? '下次跟进：' + esc(due) + (overdue ? '（已逾期）' : '') : '未安排跟进') + '</div>'
+      + '</div>';
+  }
+  async function load() {
+    try {
+      const data = await api('/api/jobs/kanban');
+      const today = data.today;
+      currentJobs.clear();
+      Object.values(data.columns).flat().forEach(job => currentJobs.set(job.id, job));
+      $('board').innerHTML = Object.entries(data.columns).map(([stage, jobs]) =>
+        '<div class="col" data-stage="' + stage + '">'
+        + '<div class="col-head">'
+        + '<div class="col-title"><span>' + LABELS[stage] + '</span><span class="col-count">' + jobs.length + '</span></div>'
+        + '<div class="col-search-wrap">'
+        + '<input class="col-search" data-stage="' + stage + '" type="text" placeholder="搜索公司 / 岗位 / 地点" value="' + esc(filters[stage] || '') + '"/>'
+        + '<button class="col-clear" data-stage="' + stage + '" title="清除筛选">×</button>'
+        + '</div></div>'
+        + (jobs.length ? jobs.map(j => card(j, today)).join('') : '')
+        + '<div class="meta col-empty" style="display:' + (jobs.length ? 'none' : 'block') + '">'
+        + (jobs.length ? '无匹配岗位' : '暂无岗位') + '</div>'
+        + '</div>').join('');
+      applyAllFilters();
+    } catch (e) { $('board').textContent = '加载失败：' + e.message; }
+  }
+
+  function applyColumnFilter(stage) {
+    const col = document.querySelector('.col[data-stage="' + stage + '"]');
+    if (!col) return;
+    const term = (filters[stage] || '').trim().toLowerCase();
+    let visible = 0;
+    let total = 0;
+    col.querySelectorAll('.job').forEach(item => {
+      total++;
+      const show = !term || String(item.dataset.search || '').includes(term);
+      item.style.display = show ? '' : 'none';
+      if (show) visible++;
+    });
+    const count = col.querySelector('.col-count');
+    if (count) count.textContent = term ? (visible + '/' + total) : String(total);
+    const empty = col.querySelector('.col-empty');
+    if (empty) {
+      empty.textContent = total === 0 ? '暂无岗位' : '无匹配岗位';
+      empty.style.display = visible === 0 ? 'block' : 'none';
+    }
+  }
+
+  function applyAllFilters() {
+    Object.keys(LABELS).forEach(applyColumnFilter);
+  }
+
+  $('board').addEventListener('input', function (e) {
+    const input = e.target.closest && e.target.closest('.col-search');
+    if (!input) return;
+    filters[input.dataset.stage] = input.value;
+    applyColumnFilter(input.dataset.stage);
+  });
+
+  $('board').addEventListener('click', function (e) {
+    const clear = e.target.closest && e.target.closest('.col-clear');
+    if (!clear) return;
+    const stage = clear.dataset.stage;
+    filters[stage] = '';
+    const input = document.querySelector('.col-search[data-stage="' + stage + '"]');
+    if (input) input.value = '';
+    applyColumnFilter(stage);
+  });
+  async function saveFollow(id) {
+    const stage = $('stage-' + id).value;
+    const nextFollowAt = $('due-' + id).value;
+    try {
+      await api('/api/jobs/' + id + '/followup', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage, nextFollowAt })
+      });
+      toast('已保存');
+      await load();
+    } catch (e) { toast('保存失败：' + e.message); }
+  }
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  function toggleAllSelection() {
+    const boxes = [...document.querySelectorAll('.job-check')].filter(b => b.offsetParent !== null);
+    const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
+    boxes.forEach(b => { b.checked = !allChecked; });
+  }
+
+  async function pollStageTask(taskId) {
+    for (let i = 0; i < 100; i++) {
+      const data = await api('/api/jobs/chat-stage/' + encodeURIComponent(taskId));
+      if (data.status === 'SUCCESS') return data;
+      if (data.status === 'FAILED') throw new Error(data.message || '识别失败');
+      await sleep(2000);
+    }
+    throw new Error('识别超时，请检查 Edge 是否需要手动验证');
+  }
+
+  function stageOptions(selected) {
+    return Object.entries(LABELS).map(([k, v]) =>
+      '<option value="' + k + '"' + (selected === k ? ' selected' : '') + '>' + v + '</option>').join('');
+  }
+
+  function renderPreview(items) {
+    const rows = (items || []).map(item => {
+      const job = currentJobs.get(Number(item.jobId)) || {};
+      const stage = item.suggestedStage || '';
+      const canApply = !!stage && (item.confidence === 'HIGH' || item.confidence === 'MEDIUM');
+      const badgeClass = item.confidence === 'LOW' ? 'badge low' : 'badge';
+      return '<tr>'
+        + '<td>' + esc(job.company || '') + ' · ' + esc(job.title || '') + '</td>'
+        + '<td><select id="preview-stage-' + item.jobId + '">' + stageOptions(stage) + '</select></td>'
+        + '<td><span class="' + badgeClass + '">' + esc(item.confidence || 'LOW') + '</span></td>'
+        + '<td>' + esc(item.matchedHr || '-') + '</td>'
+        + '<td>' + esc(item.evidence || item.reason || '-') + '</td>'
+        + '<td><input type="checkbox" class="apply-check" data-id="' + item.jobId + '"' + (canApply ? ' checked' : '') + '/></td>'
+        + '</tr>';
+    }).join('');
+    $('previewBox').style.display = 'block';
+    $('previewBox').innerHTML = '<h3>阶段识别预览（确认后才会写回）</h3>'
+      + '<table><thead><tr><th>岗位</th><th>建议阶段</th><th>置信度</th><th>匹配 HR</th><th>证据</th><th>应用</th></tr></thead><tbody>'
+      + rows + '</tbody></table>'
+      + '<div style="margin-top:10px"><button class="primary" onclick="applyPreview()">确认应用</button> '
+      + '<button onclick="clearPreview()">取消</button></div>';
+  }
+
+  function clearPreview() {
+    $('previewBox').style.display = 'none';
+    $('previewBox').innerHTML = '';
+  }
+
+  async function syncSelected() {
+    const ids = [...document.querySelectorAll('.job-check:checked')].map(b => Number(b.dataset.id));
+    if (!ids.length) { toast('请先选中岗位'); return; }
+    if (ids.length > 10) { toast('单次最多同步 10 个岗位'); return; }
+    if (!confirm('仅读取本机会话生成阶段预览，不会提前修改岗位；确认后才写回阶段与状态。继续？')) return;
+    const btn = $('syncBtn');
+    btn.disabled = true;
+    btn.textContent = '同步中…';
+    try {
+      const submitted = await api('/api/jobs/chat-stage/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      });
+      const result = await pollStageTask(submitted.taskId);
+      renderPreview(result.items);
+      toast('识别完成' + (submitted.ignored ? '，已跳过 ' + submitted.ignored + ' 个高阶段岗位' : '') + '，请确认后应用');
+    } catch (e) {
+      toast('同步失败：' + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '标记已联系并同步阶段';
+    }
+  }
+
+  async function applyPreview() {
+    const items = [...document.querySelectorAll('.apply-check')].filter(c => c.checked).map(c => ({
+      jobId: Number(c.dataset.id),
+      stage: $('preview-stage-' + c.dataset.id).value,
+      apply: true
+    }));
+    if (!items.length) { toast('请至少勾选一条'); return; }
+    try {
+      const r = await api('/api/jobs/chat-stage/apply', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items })
+      });
+      toast('已写回 ' + r.updated + ' 条阶段与状态');
+      clearPreview();
+      await load();
+    } catch (e) { toast('应用失败：' + e.message); }
+  }
+
+  load();
+</script>
+</body>
+</html>

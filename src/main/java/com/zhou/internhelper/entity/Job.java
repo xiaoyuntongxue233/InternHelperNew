@@ -1,6 +1,7 @@
 package com.zhou.internhelper.entity;
 
 import jakarta.persistence.*;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -107,6 +108,22 @@ public class Job {
     @Column(length = 16)
     private String category = "INTERN";
 
+    /** 跟进阶段：NEW 待投递 / CONTACTED 已联系 / INTERVIEW 面试中 / CLOSED 已结束 */
+    @Column(length = 16)
+    private String stage = "NEW";
+
+    /** 下次跟进日期；为空表示未安排 */
+    @Column(name = "next_follow_at")
+    private LocalDate nextFollowAt;
+
+    /** 是否收藏 */
+    @Column(nullable = false)
+    private boolean favorite = false;
+
+    /** 收藏时间，用于收藏夹排序；取消收藏时置空 */
+    @Column(name = "favorite_at")
+    private LocalDateTime favoriteAt;
+
     @Column(nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -162,6 +179,14 @@ public class Job {
     public void setStatus(String status) { this.status = status; }
     public String getCategory() { return category; }
     public void setCategory(String category) { this.category = category; }
+    public String getStage() { return stage; }
+    public void setStage(String stage) { this.stage = stage; }
+    public LocalDate getNextFollowAt() { return nextFollowAt; }
+    public void setNextFollowAt(LocalDate nextFollowAt) { this.nextFollowAt = nextFollowAt; }
+    public boolean isFavorite() { return favorite; }
+    public void setFavorite(boolean favorite) { this.favorite = favorite; }
+    public LocalDateTime getFavoriteAt() { return favoriteAt; }
+    public void setFavoriteAt(LocalDateTime favoriteAt) { this.favoriteAt = favoriteAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

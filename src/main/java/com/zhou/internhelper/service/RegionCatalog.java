@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * 城市字典：把「广州海珠区」这类混合地点串拆成 省 / 市 / 区。
@@ -61,19 +62,56 @@ public class RegionCatalog {
     }
 
     /**
+     * 多 base 地址分隔符：一个岗位写多个工作地点时，只解析首段。
+     * 单值数据模型无法表达多地址，避免把后续城市误当成首段城市的区县。
+     */
+    private static final Pattern MULTI_BASE = Pattern.compile("[、,，/;；|]+");
+
+    /**
      * 解析地点串，例如：
-     * 广州海珠区 -> 广东 / 广州 / 海珠区
-     * 北京海淀区 -> 北京 / 北京 / 海淀区
-     * 深圳        -> 广东 / 深圳 / null
+     * 广州海珠区       -> 广东 / 广州 / 海珠区
+     * 北京海淀区       -> 北京 / 北京 / 海淀区
+     * 深圳              -> 广东 / 深圳 / null
+     * 上海市、杭州市    -> 上海 / 上海 / null（多 base 只取首段）
      */
     public Region parse(String raw) {
+        List<Region> all = parseAll(raw);
+        return all.isEmpty() ? new Region(null, null, null) : all.get(0);
+    }
+
+    /**
+     * 解析地点串中的全部 base，按出现顺序返回。
+     * 单值场景（parse）只取首个；多 base 场景用本方法逐个落 job_location 表。
+     * 去重规则：省|市|区 三元组相同只保留一次；解析不出城市的片段直接丢弃。
+     */
+    public List<Region> parseAll(String raw) {
         if (raw == null || raw.isBlank()) {
-            return new Region(null, null, null);
+            return List.of();
         }
         String text = raw.trim()
                 .replace("·", "").replace(" ", "")
                 .replace("特别行政区", "市").replace("自治区", "")
                 .replace("壮族", "").replace("回族", "").replace("维吾尔", "");
+        List<Region> result = new ArrayList<>();
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        for (String part : MULTI_BASE.split(text)) {
+            Region r = parseSingle(part.trim());
+            if (r.city() == null || r.city().isBlank()) {
+                continue;
+            }
+            String key = String.valueOf(r.province()) + "|" + r.city() + "|" + r.district();
+            if (seen.add(key)) {
+                result.add(r);
+            }
+        }
+        return result;
+    }
+
+    /** 解析单个地点片段（已清洗、无多 base 分隔符） */
+    private Region parseSingle(String text) {
+        if (text.isEmpty()) {
+            return new Region(null, null, null);
+        }
 
         // 模式一：省名开头（广东省广州市海珠区 / 广东省广州市）
         for (String province : new java.util.LinkedHashSet<>(CITY_TO_PROVINCE.values())) {
@@ -119,13 +157,16 @@ public class RegionCatalog {
         return result;
     }
 
-    /** 区县名清洗：去掉尾部助词与多余符号，保留「xx区 / xx县」 */
+    /** 区县名清洗：按分隔符只取首段，并校验必须像「xx区 / xx县 / xx旗」，否则视为无区县 */
     private String cleanDistrict(String s) {
         String result = s == null ? "" : s.trim();
-        // 逗号等分隔符之后的街道信息丢弃，只留第一段
-        int comma = result.indexOf('，');
-        if (comma < 0) comma = result.indexOf(',');
-        if (comma > 0) result = result.substring(0, comma).trim();
+        // 多 base / 街道分隔符统一只取第一段，杜绝「、杭州市」这类伪区县
+        String[] parts = MULTI_BASE.split(result);
+        if (parts.length > 0) result = parts[0].trim();
+        // 合法区县以 区/县/旗 结尾；城市名、乱码、纯分隔符一律置空
+        if (result.isEmpty() || !(result.endsWith("区") || result.endsWith("县") || result.endsWith("旗"))) {
+            return "";
+        }
         return result;
     }
 

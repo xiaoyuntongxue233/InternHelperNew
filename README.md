@@ -9,7 +9,7 @@
 > **免责声明**：本项目仅用于个人求职信息管理与话术草稿生成，不含任何自动发送功能。
 > 请勿用于违反目标网站服务条款的行为。
 
-> **当前版本：v0.12.2**。
+> **当前版本：v0.14.2**。
 
 ## 技术栈
 
@@ -34,6 +34,12 @@
 8. **页面**：列表页（筛选、排序、跳页、生成话术、编辑、删除）+ 新增/修改岗位表单页
 9. **AI 岗位信息抽取**：在新增页粘贴页面正文/HTML，或直接贴岗位网址由本机脚本取正文；抽取公司、岗位、地点、薪资、时长、出勤、要求与技能标签。只生成草稿、不落库，字段必须在原文中有依据，找不到就留空
 10. **界面主题与用量**：设置页可切换草绿（默认）、浅蓝、深黑、咖色；可开启「根据系统主题改变网站主题」（系统深色→深黑，浅色→草绿）；显示当前版本号与自带 Key 的估算金额消耗和调用次数
+11. **数据备份与恢复**：一键下载 JSON 逻辑备份；恢复按主键覆盖/补齐，不删除备份之后新增的数据
+12. **导入预览与冲突覆盖**：导入前分类显示新增/冲突/无效；勾选后可覆盖同名岗位字段，不覆盖投递状态与跟进日期
+13. **投递跟进看板**：四阶段（待投递/已联系/面试中/已结束）看板，支持设置下次跟进日期、高亮逾期岗位，并按列搜索公司/岗位/地点
+14. **岗位收藏**：列表页操作栏一键收藏/取消收藏，顶部显示收藏数量；独立收藏夹支持搜索、按收藏时间排序、单个/批量取消收藏
+15. **会话阶段识别**：看板中选中岗位后可标记已联系，并由本机已登录 Edge 读取会话、解析面试/拒绝/简历等阶段；先预览证据与置信度，人工确认后写回
+16. **自定义话术模板**：用户可新增、编辑、删除模板，使用白名单占位符插入确定性事实；支持试渲染与设为默认，模板随备份恢复
 
 ## 页面
 
@@ -41,7 +47,9 @@
 |---|---|
 | `/` | 岗位列表：筛选、排序、跳页、生成话术、编辑、删除 |
 | `/profile.html` | 个人资料：身份、技能、时长出勤、句式风格 |
-| `/settings.html` | 设置：主题颜色与系统跟随、生成引擎、默认模板（简洁/正式/AI自由生成）、模型连接、额度、单价、当前版本号 |
+| `/kanban.html` | 投递跟进看板：四阶段、下次跟进日期、逾期高亮、每列独立搜索 |
+| `/favorites.html` | 收藏夹：搜索、按收藏时间排序、单个/批量取消收藏 |
+| `/settings.html` | 设置：主题颜色与系统跟随、备份/恢复、导入预览、自定义模板、生成引擎、模型连接、额度、单价、当前版本号 |
 | `/form.html` | 新增岗位（可粘贴页面文本或直接贴岗位网址，AI 抽取草稿） |
 | `/form.html?id=123` | 修改岗位（带删除按钮，删除前二次确认） |
 
@@ -84,6 +92,56 @@ intern-helper/
 CREATE DATABASE intern_helper DEFAULT CHARACTER SET utf8mb4;
 ```
 
+## 打开网站（最常用）
+
+网站不是直接双击 `form.html` 打开的静态文件，而是一个本机运行的服务。需要先启动 jar，再用浏览器访问 `http://127.0.0.1:12231/`。
+
+**前提**：本机 MySQL 已启动并已创建 `intern_helper` 库，JDK 17 已安装。
+
+Windows PowerShell（推荐）：
+
+```powershell
+# 1. 进入交付目录（按你的实际路径调整）
+cd "你的实际路径"
+
+# 2. 设置数据库密码（替换为你本机的 MySQL 密码）
+$env:MYSQL_PASSWORD="你的密码"
+
+# 3. 启动服务；这个窗口不要关
+java -jar .\intern-helper-0.14.2.jar
+```
+
+Git Bash：
+
+```bash
+cd "/你的实际路径/intern-helper"
+export MYSQL_PASSWORD=你的密码
+java -jar ./intern-helper-0.14.2.jar
+```
+
+看到控制台输出 `Started InternHelperApplication` 后，在浏览器打开：
+
+| 页面 | 地址 |
+|---|---|
+| 岗位列表（首页） | `http://127.0.0.1:12231/` |
+| 新增岗位 | `http://127.0.0.1:12231/form.html` |
+| 个人资料 | `http://127.0.0.1:12231/profile.html` |
+| 设置（主题、BYO 用量、版本号） | `http://127.0.0.1:12231/settings.html` |
+
+**使用要点：**
+
+- 启动窗口保持打开，网站才可用；在该窗口按 `Ctrl+C` 即停止服务。
+- 如果服务已经在运行，不需要重复启动，直接打开上面的地址即可。
+- 不要用 `file://` 方式打开 `src/main/resources/static/*.html`，那样接口请求会失败。
+- `localhost` 与 `127.0.0.1` 等价；若浏览器拦截，优先用 `http://127.0.0.1:12231/`。
+
+**打不开时按这个顺序排查：**
+
+1. 浏览器提示“无法访问此网站”：服务没启动或启动失败。回到终端查看是否有 `Started InternHelperApplication`；没有则根据报错处理。
+2. 提示 `Access denied for user 'root'`：`$env:MYSQL_PASSWORD` / `MYSQL_PASSWORD` 与本机 MySQL 密码不一致。
+3. 提示 `Communications link failure`：MySQL 未启动，或 3306 端口不可用。
+4. 提示端口被占用：执行 `netstat -ano | findstr :12231` 查看占用进程；若已有应用在运行，直接访问首页即可，不必再启动第二个。
+
 ## 运行
 
 ```bash
@@ -112,7 +170,7 @@ export DEEPSEEK_PRICE_OUTPUT_PER_1M=输出单价_元每百万token
 
 # 3. 打包 & 启动
 mvn clean package -DskipTests
-java -jar target/intern-helper-0.12.2.jar
+java -jar target/intern-helper-0.14.2.jar
 
 # 4. 打开页面
 http://localhost:12231
@@ -123,7 +181,7 @@ Windows PowerShell：
 ```powershell
 $env:MYSQL_PASSWORD="你的密码"
 $env:CANDIDATE_SCHOOL="你的学校"
-java -jar target\intern-helper-0.12.2.jar
+java -jar target\intern-helper-0.14.2.jar
 ```
 
 示例数据导入：
@@ -138,7 +196,7 @@ curl -X POST http://localhost:12231/api/import/jobs \
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/jobs?province=&city=&district=&status=&q=&cursor=&size=` | 岗位查询（游标模式，顺序翻页） |
+| GET | `/api/jobs?province=&city=&district=&status=&favorite=true&q=&cursor=&size=` | 岗位查询（游标模式；`favorite=true` 只看收藏） |
 | GET | `/api/jobs?page=2&sort=dailyMin&order=desc` | 岗位查询（offset 模式，跳页 / 排序） |
 | GET | `/api/jobs/{id}` | 岗位详情 |
 | POST | `/api/jobs` | 新增岗位（同公司同岗位名会拒绝） |
@@ -158,7 +216,23 @@ curl -X POST http://localhost:12231/api/import/jobs \
 | GET | `/api/jobs/pending/list` | 待投递岗位 |
 | GET | `/api/jobs/regions/tree` | 省 → 市 筛选项 |
 | GET | `/api/jobs/regions/districts?province=&city=` | 某市下真实存在的区县 |
-| POST | `/api/import/jobs` | 批量导入，支持 `{"jobs":[...]}` 格式；地点兼容 rawLocation/location/raw_location/city，响应含 invalid 计数 |
+| GET | `/api/jobs/kanban` | 看板数据：四阶段分组、下次跟进日期 |
+| POST | `/api/jobs/{id}/followup` | 更新阶段与下次跟进日期 `{"stage":"INTERVIEW","nextFollowAt":"2026-11-30"}` |
+| POST | `/api/jobs/{id}/favorite` | 收藏/取消收藏单个岗位 `{"favorite":true}` |
+| POST | `/api/jobs/batch/favorite` | 批量收藏/取消收藏 `{"ids":[1,2],"favorite":false}` |
+| GET | `/api/favorites/count` | 未删除岗位的收藏数量（导航角标） |
+| GET | `/api/greeting-templates` | 模板列表与可用占位符，内置只读 |
+| POST | `/api/greeting-templates` | 新建自定义模板 `{"name":"...","content":"..."}` |
+| PUT | `/api/greeting-templates/{code}` | 修改自定义模板 |
+| DELETE | `/api/greeting-templates/{code}` | 删除自定义模板 |
+| POST | `/api/greeting-templates/{code}/preview` | 用当前资料和指定岗位试渲染模板 |
+| POST | `/api/jobs/chat-stage/preview` | 提交选中岗位，启动本机会话阶段识别任务，返回 `taskId` |
+| GET | `/api/jobs/chat-stage/{taskId}` | 轮询识别任务：RUNNING / SUCCESS / FAILED，含候选阶段与证据 |
+| POST | `/api/jobs/chat-stage/apply` | 人工确认后把候选阶段写回岗位（同步 status，保留跟进日期） |
+| POST | `/api/import/preview` | 导入预览，只分类不写库，返回 add / conflict / invalid 与逐条结果 |
+| POST | `/api/import/jobs?overwrite=true` | 批量导入；`overwrite=true` 时覆盖同名岗位字段（不动投递状态与跟进日期） |
+| GET | `/api/backup` | 下载 JSON 逻辑备份（岗位、投递记录、设置、话术版本、用量等） |
+| POST | `/api/backup/restore` | 从备份按主键覆盖/补齐，不删除备份之后新增的数据 |
 | GET | `/api/import/batches` | 最近 20 次导入批次 |
 | GET | `/api/import/latest` | 最后一次同步信息（页面顶部展示） |
 | GET | `/api/stats` | 总览 + 各公司投递 Top |
@@ -290,10 +364,26 @@ Controller 只做参数接收和组装，业务在 Service，数据访问在 Rep
 **9. 本机工具的安全边界**
 服务只监听 `127.0.0.1`（`server.address`），不对局域网开放；不提供跨源访问（CORS 默认拒绝），阻止任意站点读取本机数据；统一设置 5 个安全响应头（`nosniff` / `DENY` / `no-referrer` / `no-store` / 宽松 CSP 兼容内联脚本）。定位是单人本机工具，**无鉴权体系**——如需公网访问应放在反向代理后并自行加认证。
 
+在此之上还有三道应用层防护（2026-11-30 按安全审查补齐）：
+- **C-1 SSRF / Key 外带**：`SafeUrlValidator` 对 AI 接口地址与按网址取数目标做主机白名单，拒绝内网/回环/链路本地/元数据地址，并做 DNS 解析后二次校验（防 rebinding）。字面量判定按字节精确匹配（172 仅 16–31 是私网，172.32+ 公网放行；fc/fd 仅匹配 IPv6，不误伤同名域名）。`test-connection` 的 `baseUrl` 无论来自请求体还是配置都强制校验；`AiGreetingClient.post()` 出站前再校验一次。**使用已保存的真实 Key 时，baseUrl 锁定为已保存地址**；只有请求体带了临时 Key 才允许测试新地址（发出的是用户自己的 Key）。内网模型（Ollama/LocalAI）用环境变量 `AI_ALLOWED_HOSTS=主机名1,主机名2` 显式放行，默认空即只允许公网。
+- **M-1 DNS rebinding**：`SecurityHeadersConfig` 拦截器校验 Host（仅 localhost/127.0.0.1/::1）与 Origin，跨站请求 403；绑定回环之上补了应用层内墙。
+- **M-2 客户端 SSRF**：按网址取数除服务端校验目标主机外，`extract_job.mjs` 在入参与每次落地（含跳转后）都校验最终 URL 为公网，服务端再复核脚本回传的 `finalUrl`，非公网即判失败、不回显正文。
+
+**10. BYO API Key 的修改与测试规范**
+- 设置页「自带 API Key」输入框**留空即保持原值**：`PUT /api/settings` 收到 `apiKey:""` / `null` 一律跳过不覆盖；确需清空时显式传 `clearApiKey:true`（清空前建议先 `GET /api/backup` 导出备份）。
+- Key 以 AES-GCM 密文入库，接口只返回脱敏值，**明文无法从界面或接口取回**。清空后只能重新填入或由清空前的备份恢复（`app_setting` 已支持按 setting_key 覆盖恢复）。
+- 测试 Key 相关错误映射（无效 Key、额度不足等）**只用 `POST /api/settings/test-connection` 在请求体里传临时 `apiKey`**，该接口不写库；**不要改持久化配置再试图还原**，避免误删正在使用的 Key。
+- `test-connection` 若**不传 `apiKey`**（用已保存的 Key），`baseUrl` 必须与已保存配置一致（忽略结尾斜杠），否则返回提示拒绝；要测新地址请同时传一个临时 Key。
+
 ## 版本历史
 
 | 版本 | 日期 | 主要变化 |
 |---|---|---|
+| v0.14.2 | 2026-11-26 | 修复多 base 地址解析：只取首段、清除伪区县并回填存量数据；同版本补充多 base 关联表筛选、API Key 防误清与三项安全加固（C-1/M-1/M-2） |
+| v0.14.1 | 2026-11-25 | 网址识别提速：截图改按需兜底、抓取原文可选可复制、事件驱动就绪、轮询加速、AI 抽取输入瘦身 |
+| v0.14 | 2026-11-23 | 新增用户自定义话术模板：增删改、占位符校验、试渲染、设为默认，并纳入备份恢复 |
+| v0.13 | 2026-11-23 | 看板支持选中岗位后标记已联系，并由本机会话识别候选阶段，人工确认后写回 |
+| v0.12.3 | 2026-11-22 | 新增一键备份/恢复、导入预览与同名覆盖、投递跟进看板、岗位收藏与收藏夹管理 |
 | v0.12.2 | 2026-11-21 | 设置页新增四套主题与系统主题跟随、显示当前版本号；新增自带 Key 估算金额消耗与调用次数 |
 | v0.12.1 | 2026-11-21 | 网页端新增「按网址自动取数」：贴链接后由本机已登录 Edge 取正文并解析回填；异步任务 + 状态轮询，遇安全验证等待手动处理；新增 Node 路径配置 |
 | v0.12.0 | 2026-11-21 | 新增 AI 岗位信息抽取：粘贴页面文本生成字段草稿，含技能标签；事实溯源与硬边界校验，不落库；抓取脚本可复用同一接口后按标准 JSON 导入 |
@@ -315,6 +405,76 @@ Controller 只做参数接收和组装，业务在 Service，数据访问在 Rep
 | v0.3 | 2026-11-16 | 跳转到指定页、三列可排序、手动新增岗位页、薪资格式统一折算 |
 | v0.2 | 2026-11-16 | 省 / 市 / 区三级筛选、游标分页、导入批次留痕与自动入库 |
 | v0.1 | 2026-11-16 | 首个版本：岗位库、话术生成、投递记录与统计 |
+
+### v0.14.2（2026-11-26）
+
+**主题：修复多 base 地址解析失真（第一步·清洗止血）。**
+
+- **问题**：小红书「上海市、杭州市」被解析为 `上海/上海/、杭州市`，抖音「北京、杭州」被解析为 `北京/北京/、杭州`。伪区县进入区县下拉列表，按杭州筛选时岗位消失。
+- **根因**：`RegionCatalog.parse()` 按单地址设计，命中首个城市后把剩余整段当作区县；`cleanDistrict()` 只切逗号，未处理中文顿号 `、`。
+- **解析清洗**：`parse()` 先按 `、,，/;；|` 切分只取首段，其余 base 丢弃；`cleanDistrict()` 对残留分隔符二次过滤，并校验区县必须以 `区/县/旗` 结尾，否则置空。
+- **存量回填**：新增 `RegionBackfillRunner`，启动时对 `district` 含分隔符或非法后缀的岗位重新 `normalizeRegion()`；`rawLocation` 原串保留。
+- **边界**：本步只消除乱码与伪区县；第二个 base 的城市仍无法被筛选，需后续"多地址关联表"方案完整解决。
+- **验证**：`RegionCatalogTest` 新增 4 例多 base 测试，全套 151 → **155 例通过**；jar 为 `intern-helper-0.14.2.jar`。
+- **150 秒提示文案（2026-11-27）**：按网址识别的方式二静态提示、提交阶段与轮询阶段三处均追加"请在 150 秒内完成登录认证"，与后端 `--wait 150` 一致。
+- **错误提示可读化（2026-11-27）**：`AiGreetingClient.post()` 对 4xx 分类映射（402 余额不足 / 401/403 Key 错误 / 429 频繁 / 其他 HTTP 码），不透出上游 JSON 与 `request_id`；`testConnection` 同步适配；`JobExtractionService` 加上游原文脱敏兜底；取数脚本把 AI 失败原因写入 `extractError`，状态接口与表单页展示该原因，不再静默吞失败。
+- **进度可见与真实计时（2026-11-27）**：进度条 `extractProgress` 移出折叠面板常驻卡片顶部；点击"按网址识别"自动展开面板；显示"① 打开页面 · 已用 N 秒 · 动态预估"，不再按 200 秒上限显示失真的剩余秒数；AI 失败时进度条显示失败原因且不回填草稿。
+- **进度条真正不可见的根因修复（2026-11-27）**：`form.html` 的 `.msg` 基类为 `display:none`，此前进度条与两处交互提示只用裸 `msg` 类而被隐藏。新增中性 `.msg.info`，进度条进行中用 `msg info`、成功 `msg ok`、失败 `msg err`；"取消覆盖"提示改 `msg warn`，"填入岗位要求"成功提示改 `msg ok`。
+- **可视化进度条（2026-11-27）**：进度提示区加入填充进度条，随阶段推进（①10%/②35%/③60%，阶段内小幅增长、封顶 90%，成功才到 100%），按进行/成功/失败/警告状态变色；用户测试正常后按反馈恢复进度区宽度、把高度压到约三分之一（padding 12→3、行高 1.7→1.3、轨道 6→3px）。
+- **验证**：新增 5 例（状态回传 2、脱敏识别 1、HTTP 映射 2），全套 155 → **160 例通过**。完整方案见 `v0.14.2_代码侧修复方案.md`（终止按钮仍待实施）。
+- **多 base 关联表落地（2026-11-30）**：新增 `job_location` 表与 `JobLocation` 实体/Repository，`RegionCatalog.parseAll()` 把 `rawLocation` 的全部 base 逐个落库（首段与 job 主地点一致，去重、跳过无法识别片段）。新增 `JobLocationBackfillRunner`，启动时回填存量；create/update/import 保存后同步。省/市/区筛选改为「主表字段 OR `job_location` 的 EXISTS 子查询」，第二及后续 base 城市也能命中岗位；主表字段兜底兼容未回填行。`job_location` 纳入备份导出/恢复。
+- **验证**：新增 `JobLocationTest` 5 例、`RegionCatalogTest` 4 例、筛选契约 1 例，全套 160 → **170 例通过**。真实运行临时端口验证：回填 243 条岗位 / 258 行；华为 546（北京/上海/…/合肥）可被上海、合肥、深圳、杭州、东莞全部命中，540 上海/杭州、529 杭州均正确。jar 仍为 `intern-helper-0.14.2.jar`（版本号不变）。
+
+### v0.14.1（2026-11-25）
+
+**主题：缩短按网址识别的端到端耗时。方案详见 `v0.14.1_网址识别提速方案.md`。**
+
+- **截图按需兜底**：截图不再每次生成；仅当 AI 抽取未取得 `jdText` 时生成，并保留至任务过期（2 小时）。新增 `GET /api/jobs/extract/url/{jobId}/screenshot` 只读接口，供人工参考。
+- **抓取原文可选可复制**：任务状态回传 `pageText / jdLocated / screenshotReady`；表单页新增「抓取原文」面板，支持框选复制、复制全文、将选中文字填入岗位要求。
+- **事件驱动就绪**：CDP `Page.loadEventFired` 事件替代固定 1.5 秒轮询步长，保留 800ms 兜底轮询兼顾 SPA。
+- **滚动收敛**：最多滚动 2 次且正文高度不变即停；JD 未定位时补做完整滚动兜底。
+- **轮询加速**：前端轮询从 2 秒降到 500ms，前 3 秒用 300ms 快速轮询；显示「打开页面 → 读取正文 → AI 识别 → 完成」分阶段进度。
+- **AI 抽取瘦身**：输入上限 6000 → 3000 字符，抽取任务的 `max_tokens` 独立限制为 600（不影响话术生成配置）。规则快通道为条件 go，本版本未启用以保持数据质量。
+- **路径硬编码清除**：`ChatStageSyncService` 与 `UrlExtractionService` 原写死 `C:\Users\<用户名>\.workbuddy\...\node.exe`，抽取为 `NodeResolver`，改为从 `user.home` 动态扫描 WorkBuddy `versions` 目录并保留 `node` 兜底，不再含本机用户名与固定版本号。
+- **验证**：新增 2 例状态回传/截图防护单测与 3 例 `NodeResolverTest`；全套 148 → **151 例通过**；五个页面脚本与抓取脚本语法校验通过；jar 为 `intern-helper-0.14.2.jar`。
+
+### v0.14（2026-11-23）
+
+**主题：让用户自行配置话术模板。**
+
+- **数据模型**：新增 `greeting_template` 表，保存自定义模板的 `code / name / content / source / enabled`；内置 `concise / formal` 仍留在 classpath，`free` 保持 AI 自由生成语义。
+- **模板管理**：新增 `POST/GET/PUT/DELETE /api/greeting-templates` 与 `POST /api/greeting-templates/{code}/preview`；设置页可新增、编辑、删除、设为默认并试渲染模板。
+- **可用变量下拉栏**：设置页的「可用变量」由平铺 chip 改为下拉栏；`GET /api/greeting-templates` 返回 `slotViews`，为每个变量提供中文名与解释。下拉栏内带搜索框，按中文名、变量名或解释实时过滤；点击项插入 `{{变量}}`。
+- **模板列表可点开**：模板列表项显示手型指针，点击「简洁 / 正式 / 自定义模板」即可在预览区查看该模板正文；内置模板只读，不会进入编辑模式。
+- **历史话术可复制**：话术历史每条增加「复制」按钮，一键复制该版本全文（不改变编辑框）；「选用」仍可填回编辑框继续修改。保存编辑后自动展开并刷新历史，刚保存的版本立即可见可复制。
+- **安全约束**：只接受白名单占位符；未知占位符、写死月数/天数、空正文、超长正文均被拒绝；模板正文纯文本渲染，不执行 HTML。
+- **生成链路**：自定义模板按 `code` 渲染；优先级高于个人资料页的 `formal/concise` 句式。RULE 模式直接使用，AI/HYBRID 模式作为润色草稿，仍经过事实校验器。
+- **备份恢复**：`BackupService` 已把 `greeting_template` 纳入 9 张核心表；旧备份缺该表时自定义模板为空，选中项失效自动回退 `concise`。
+- **验证**：新增 `GreetingTemplateServiceTest` 7 例（含变量元数据一致性），全套 139 → **146 例通过**；前端语法校验通过；jar 为 `intern-helper-0.14.2.jar`。
+
+### v0.13（2026-11-23）
+
+**主题：把看板阶段与真实聊天进度连接起来，但保留人工确认。**
+
+- **状态联动**：看板以 `stage` 为跟进真源、`status` 为统计粗粒度字段。阶段→状态映射统一为 `NEW→NEW`、`CONTACTED→CONTACTED`、`INTERVIEW→CONTACTED`、`CLOSED→SKIPPED`；列表页改状态仍反向同步 `stage`。
+- **存量回填**：启动时把历史 `stage` 为空的岗位按 `status` 补齐，保留已有 `INTERVIEW` / `CLOSED`，解决旧数据显示在错误列的问题。
+- **会话阶段识别**：看板勾选岗位后点击「标记已联系并同步阶段」，先启动本机 Edge 会话识别并生成预览；用户确认后才写回阶段与状态，预览阶段不修改任何数据。
+- **看板分列查询**：四个阶段列各带一个搜索框，按公司 / 岗位 / 地点 / 薪资做前端过滤；显示 `匹配数/总数`，筛选词在刷新后保留，「全选」只作用于当前可见岗位。
+- **顶部导航单行**：列表页导航链接强制单行不换行，统计信息移到下方独立条带，避免表头文字折成两行。
+- **人工确认边界**：新增 `sync_chat_stage.mjs`，只读取当前账号本来可见的会话，不发送消息、不绕验证码。后端返回建议阶段、置信度、匹配 HR 与证据句；只有高/中置信度默认勾选。
+- **阶段防回退**：`INTERVIEW` / `CLOSED` 卡片不可勾选同步；后端同步服务也会过滤高阶段岗位并返回忽略数。
+- **写回语义**：`POST /api/jobs/chat-stage/apply` 更新阶段并同步状态，保留 `nextFollowAt`。
+- **验证**：新增 3 例联动/校验单测，全套 134 → **139 例通过**（含 P0 修复新增 2 例）；脚本 `node --check` 与前端语法校验通过；jar 为 `intern-helper-0.13.jar`。
+
+### v0.12.3（2026-11-22）
+
+**主题：补齐数据安全、投递流程闭环与岗位收藏能力。**
+
+- **一键备份 / 恢复**：`GET /api/backup` 导出 8 张核心表的 JSON；设置页可下载备份、选择文件恢复。恢复采用按主键 `upsert`，覆盖同名记录并补回缺失记录，不删除备份之后新增的数据。备份含加密后的 BYO Key，需私密保存。
+- **导入预览与冲突覆盖**：`POST /api/import/preview` 只分类不写库，返回新增 / 冲突 / 无效；设置页可粘贴 JSON 预览，勾选「覆盖同名岗位」后导入。覆盖只更新岗位字段，不改投递状态、看板阶段、跟进日期与投递记录。
+- **投递跟进看板**：新增 `/kanban.html` 与 `/api/jobs/kanban`、`/api/jobs/{id}/followup`；四阶段为待投递 / 已联系 / 面试中 / 已结束，可设置 `nextFollowAt`，逾期显示红色。`Job` 新增 `stage`、`next_follow_at` 两列，由 `ddl-auto: update` 自动建列。
+- **岗位收藏**：`Job` 新增 `favorite`、`favorite_at` 两列；列表页操作栏加入 ☆/★ 收藏按钮与导航角标；新增 `/favorites.html`，支持搜索、按收藏时间倒序、单个/批量取消收藏。`GET /api/jobs?favorite=true` 可筛选收藏岗位，`BackupService` 已把新列纳入备份。
+- **验证**：新增 `P0FeaturesTest` 5 例、`FavoriteFeatureTest` 4 例，全套 125 → **134 例通过**；前端语法校验通过；jar 同名覆盖为 `intern-helper-0.13.jar`。
 
 ### v0.12.2（2026-11-21）
 

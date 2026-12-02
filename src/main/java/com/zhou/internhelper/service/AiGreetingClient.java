@@ -2,13 +2,14 @@ package com.zhou.internhelper.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhou.internhelper.config.AiProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -78,10 +79,23 @@ public class AiGreetingClient implements ExtractionAiClient {
 
     private final SettingsService settings;
     private final ObjectMapper objectMapper;
+    private final AiProperties aiProperties;
 
+    /** 可信内网主机白名单，统一从 AiProperties 读取 */
+    private java.util.List<String> allowedHosts() {
+        return aiProperties == null ? java.util.List.of() : aiProperties.getAllowedHosts();
+    }
+
+    /** 兼容旧调用（2 参） */
     public AiGreetingClient(SettingsService settings, ObjectMapper objectMapper) {
+        this(settings, objectMapper, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AiGreetingClient(SettingsService settings, ObjectMapper objectMapper, AiProperties aiProperties) {
         this.settings = settings;
         this.objectMapper = objectMapper;
+        this.aiProperties = aiProperties;
     }
 
     private SettingsService.SettingsSnapshot snap() {
@@ -192,7 +206,8 @@ public class AiGreetingClient implements ExtractionAiClient {
     /** 岗位信息抽取：返回原始 JSON 文本，字段白名单/事实溯源由 JobExtractionService 负责 */
     @Override
     public AiResult extract(String prompt) {
-        return chat(EXTRACT_SYSTEM_PROMPT, prompt, 0.1, "岗位信息抽取");
+        // 抽取只输出固定 8 字段 JSON：独立限制 max_tokens，避免受话术生成配置影响
+        return chat(EXTRACT_SYSTEM_PROMPT, prompt, 0.1, "岗位信息抽取", 600);
     }
 
     /**
@@ -200,6 +215,10 @@ public class AiGreetingClient implements ExtractionAiClient {
      * 注意：这里的 message 是模型返回的原始 content；话术路径会再经 extractMessage 取 message 字段。
      */
     private AiResult chat(String system, String prompt, double temperature, String label) {
+        return chat(system, prompt, temperature, label, 0);
+    }
+
+    private AiResult chat(String system, String prompt, double temperature, String label, int maxTokensCap) {
         SettingsService.SettingsSnapshot s = snap();
         String baseUrl = s.baseUrl();
         String model = s.model();
@@ -215,7 +234,7 @@ public class AiGreetingClient implements ExtractionAiClient {
                 Map.of("role", "user", "content", prompt)
         ));
         body.put("temperature", temperature);
-        body.put("max_tokens", s.maxTokens());
+        body.put("max_tokens", maxTokensCap > 0 ? Math.min(s.maxTokens(), maxTokensCap) : s.maxTokens());
         body.put("response_format", Map.of("type", "json_object"));
         // 话术润色与信息抽取都不需要思维链；显式关闭可避免 reasoning 占满 max_tokens 导致 content 为空
         body.put("thinking", Map.of("type", "disabled"));
@@ -277,10 +296,9 @@ public class AiGreetingClient implements ExtractionAiClient {
                         promptTokens, completionTokens, cacheHitTokens, usageReported);
             }
             return TestResult.failure("响应中未找到有效结果，请检查模型名");
-        } catch (HttpClientErrorException.Unauthorized e) {
-            return TestResult.failure("鉴权失败：API Key 不正确");
-        } catch (HttpClientErrorException e) {
-            return TestResult.failure("请求被拒绝：" + e.getStatusCode().value() + "，请检查余额与权限");
+        } catch (IllegalStateException e) {
+            // 4xx 已在 post() 内映射为可读提示（402 余额不足 / 401 Key 错误等）
+            return TestResult.failure(e.getMessage());
         } catch (HttpServerErrorException e) {
             return TestResult.failure("服务暂时不可用：" + e.getStatusCode().value());
         } catch (ResourceAccessException e) {
@@ -292,6 +310,12 @@ public class AiGreetingClient implements ExtractionAiClient {
     }
 
     private String post(String baseUrl, String apiKey, Map<String, Object> body, int timeoutMs) {
+        // C-1 纵深防御：任何出站请求前再校验一次主机，杜绝绕过 Controller 的调用路径
+        try {
+            SafeUrlValidator.validateAiBaseUrl(baseUrl, allowedHosts());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(e.getMessage());
+        }
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(timeoutMs);
         factory.setReadTimeout(timeoutMs);
@@ -303,11 +327,24 @@ public class AiGreetingClient implements ExtractionAiClient {
                 .header("Authorization", "Bearer " + apiKey)
                 .body(body)
                 .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                    throw new IllegalStateException(friendlyHttpError(res.getStatusCode().value()));
+                })
                 .body(String.class);
         if (!StringUtils.hasText(response)) {
             throw new IllegalStateException("模型返回空响应");
         }
         return response;
+    }
+
+    /** 把 HTTP 4xx 状态映射为可读提示，不透出上游原始 JSON */
+    private static String friendlyHttpError(int status) {
+        return switch (status) {
+            case 402 -> "API Key 余额不足，请充值或更换 Key";
+            case 401, 403 -> "API Key 不正确或无权访问，请检查设置";
+            case 429 -> "请求过于频繁，请稍后重试";
+            default -> "模型接口拒绝请求（HTTP " + status + "），请检查接口地址与模型名";
+        };
     }
 
     /** 兼容常见的缓存命中字段：prompt_tokens_details.cached_tokens / prompt_cache_hit_tokens / cached_tokens */

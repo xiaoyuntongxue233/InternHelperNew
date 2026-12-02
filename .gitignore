@@ -10,6 +10,8 @@ ui2.png
 
 # 构建产物
 *.jar
+/archive/
+/ci-reports/
 
 # 本地投放目录与调试脚本
 import-drop/

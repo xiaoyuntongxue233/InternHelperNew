@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>收藏夹 · 实习投递助手</title>
+  <script src="/theme.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "Microsoft YaHei", sans-serif; background: var(--bg, #f5f7fa); color: var(--text, #222); }
+    header { background: var(--primary, #1f6f63); color: var(--on-primary, #fff); padding: 14px 24px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 19px; }
+    header a { color: var(--header-link, #d8f0ea); font-size: 13px; text-decoration: none; border: 1px solid var(--header-link-border, #4e8f85); padding: 5px 10px; border-radius: 6px; }
+    main { padding: 18px 24px 60px; max-width: 1360px; margin: 0 auto; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    input[type=text], select, button { font-size: 14px; padding: 7px 10px; border: 1px solid var(--line, #cfd6dd); border-radius: 6px; background: var(--surface, #fff); color: var(--text, #222); }
+    button { cursor: pointer; }
+    button.primary { background: var(--primary, #1f6f63); color: var(--on-primary, #fff); border-color: var(--primary, #1f6f63); }
+    button.danger { color: var(--danger, #c0392b); border-color: var(--danger, #c0392b); }
+    table { width: 100%; border-collapse: collapse; background: var(--surface, #fff); border-radius: 8px; overflow: hidden; }
+    th, td { padding: 8px 10px; text-align: left; font-size: 13px; border-bottom: 1px solid var(--line-soft, #eef1f4); vertical-align: top; overflow-wrap: anywhere; }
+    th { background: var(--soft, #f0f4f6); font-weight: 600; }
+    tr:hover td { background: var(--row-hover, #fafcfd); }
+    .muted { color: var(--muted, #667); font-size: 12px; }
+    .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--soft, #e8f3f0); color: var(--primary, #1f6f63); }
+    .pager { margin-top: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .pager .info { margin-left: auto; color: var(--muted, #667); font-size: 13px; }
+    .toast { position: fixed; right: 20px; bottom: 20px; background: var(--primary, #1f6f63); color: var(--on-primary, #fff); padding: 10px 16px; border-radius: 6px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 60; }
+    .toast.show { opacity: 1; }
+    @media (max-width: 768px) {
+      header { padding: 12px 16px; }
+      main { padding: 12px 14px 50px; }
+      table, thead, tbody, tr, td { display: block; width: 100%; }
+      thead { display: none; }
+      tr { margin-bottom: 10px; border: 1px solid var(--line, #dfe6eb); border-radius: 8px; }
+      td { border-bottom: 1px solid var(--line-soft, #eef1f4); }
+      td::before { content: attr(data-label); display: block; font-weight: 600; color: var(--muted, #667); font-size: 11px; margin-bottom: 2px; }
+    }
+  </style>
+  <link rel="stylesheet" href="/theme.css"/>
+</head>
+<body>
+<header>
+  <h1>收藏夹</h1>
+  <a href="/">← 岗位列表</a>
+  <a href="/form.html">+ 添加岗位</a>
+  <a href="/kanban.html">跟进看板</a>
+  <a href="/settings.html">设置</a>
+</header>
+<main>
+  <div class="toolbar">
+    <input type="text" id="q" placeholder="搜索公司 / 岗位" style="min-width:220px"/>
+    <button onclick="load(1)">搜索</button>
+    <button class="danger" onclick="batchUnfavorite()">批量取消收藏</button>
+    <label class="muted"><input type="checkbox" id="selectAll" onchange="toggleAll(this)"/> 全选本页</label>
+    <button onclick="location.reload()">刷新</button>
+  </div>
+  <table>
+    <thead><tr>
+      <th style="width:34px"></th><th>公司</th><th>岗位</th><th>地点</th><th>薪资</th>
+      <th>状态 / 阶段</th><th>收藏时间</th><th>操作</th>
+    </tr></thead>
+    <tbody id="rows"><tr><td colspan="8" class="muted">加载中…</td></tr></tbody>
+  </table>
+  <div class="pager">
+    <button id="prev" onclick="changePage(-1)">上一页</button>
+    <button id="next" onclick="changePage(1)">下一页</button>
+    <span class="info" id="pageInfo">—</span>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+  const SIZE = 20;
+  let page = 1;
+  let totalPages = 1;
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function safeUrl(u) {
+    try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') ? u : ''; } catch (e) { return ''; }
+  }
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 1800);
+  }
+  async function api(path, options) {
+    const res = await fetch(path, options);
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* 保留空对象 */ }
+    if (!res.ok) throw new Error(data.message || ('请求失败 ' + res.status));
+    return data;
+  }
+  function fmtTime(v) {
+    if (!v) return '<span class="muted">-</span>';
+    return esc(String(v).replace('T', ' ').slice(0, 16));
+  }
+  function statusLabel(s) {
+    return s === 'CONTACTED' ? '已投递' : (s === 'SKIPPED' ? '已跳过' : '未投递');
+  }
+  function stageLabel(s) {
+    return ({NEW:'待投递', CONTACTED:'已联系', INTERVIEW:'面试中', CLOSED:'已结束'})[s] || '待投递';
+  }
+  async function load(targetPage) {
+    page = Math.max(1, targetPage || 1);
+    const params = new URLSearchParams();
+    params.set('favorite', 'true');
+    params.set('page', String(page));
+    params.set('size', String(SIZE));
+    params.set('sort', 'favoriteAt');
+    params.set('order', 'desc');
+    const q = $('q').value.trim();
+    if (q) params.set('q', q);
+    try {
+      const data = await api('/api/jobs?' + params);
+      totalPages = data.totalPages || 1;
+      if (page > totalPages) { page = totalPages; return load(page); }
+      const rows = $('rows');
+      if (!data.items.length) {
+        rows.innerHTML = '<tr><td colspan="8" class="muted">暂无收藏岗位</td></tr>';
+      } else {
+        rows.innerHTML = data.items.map(job => {
+          const loc = [job.province, job.city, job.district].filter(Boolean).join(' / ') || job.rawLocation || '-';
+          const url = safeUrl(job.url);
+          return '<tr>'
+            + '<td data-label=""><input type="checkbox" class="row-check" data-id="' + job.id + '"/></td>'
+            + '<td data-label="公司">' + esc(job.company) + '</td>'
+            + '<td data-label="岗位">' + esc(job.title) + '</td>'
+            + '<td data-label="地点">' + esc(loc) + '</td>'
+            + '<td data-label="薪资">' + esc(job.salary || '-') + '</td>'
+            + '<td data-label="状态 / 阶段"><span class="tag">' + statusLabel(job.status) + '</span> · ' + stageLabel(job.stage) + '</td>'
+            + '<td data-label="收藏时间">' + fmtTime(job.favoriteAt) + '</td>'
+            + '<td data-label="操作"><button onclick="unfavorite(' + job.id + ')">取消收藏</button> '
+            + '<a href="/form.html?id=' + job.id + '">编辑</a>'
+            + (url ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">打开</a>' : '')
+            + '</td></tr>';
+        }).join('');
+      }
+      $('prev').disabled = page <= 1;
+      $('next').disabled = page >= totalPages;
+      $('pageInfo').textContent = '共 ' + data.total + ' 个收藏 · 第 ' + page + ' / ' + totalPages + ' 页';
+      $('selectAll').checked = false;
+    } catch (e) {
+      $('rows').innerHTML = '<tr><td colspan="8" class="muted">加载失败：' + esc(e.message) + '</td></tr>';
+    }
+  }
+  function changePage(delta) { load(page + delta); }
+  function toggleAll(box) {
+    document.querySelectorAll('.row-check').forEach(c => { c.checked = box.checked; });
+  }
+  async function unfavorite(id) {
+    try {
+      await api('/api/jobs/' + id + '/favorite', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ favorite: false })
+      });
+      toast('已取消收藏');
+      await load(page);
+    } catch (e) { toast('操作失败：' + e.message); }
+  }
+  async function batchUnfavorite() {
+    const ids = [...document.querySelectorAll('.row-check:checked')].map(c => Number(c.dataset.id));
+    if (!ids.length) { toast('请先勾选岗位'); return; }
+    if (!confirm('确定取消选中 ' + ids.length + ' 个岗位的收藏吗？')) return;
+    try {
+      const r = await api('/api/jobs/batch/favorite', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, favorite: false })
+      });
+      toast('已取消收藏 ' + r.updated + ' 条');
+      await load(page);
+    } catch (e) { toast('操作失败：' + e.message); }
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    $('q').addEventListener('keydown', e => { if (e.key === 'Enter') load(1); });
+    load(1);
+  });
+</script>
+</body>
+</html>

@@ -20,7 +20,9 @@ import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 岗位导入：
@@ -59,8 +61,57 @@ public class ImportService {
         }
     }
 
+    private record Parsed(List<Job> jobs, int invalid) {}
+
     /** 解析 JSON（支持数组或 {jobs:[...]}）并入库，返回批次记录 */
     public ImportBatch importJson(JsonNode body, String source, String channel) {
+        return importJson(body, source, channel, false);
+    }
+
+    /** 带覆盖模式的导入：overwrite=true 时同名活跃岗位会被字段覆盖 */
+    public ImportBatch importJson(JsonNode body, String source, String channel, boolean overwrite) {
+        Parsed parsed = parse(body);
+        int added = jobService.importJobs(parsed.jobs(), overwrite);
+
+        ImportBatch batch = new ImportBatch();
+        batch.setSource(source);
+        batch.setChannel(channel);
+        batch.setReceived(parsed.jobs().size());
+        batch.setAdded(added);
+        batch.setSkipped(parsed.jobs().size() - added);
+        batch.setInvalid(parsed.invalid());
+        batch.setCreatedAt(LocalDateTime.now());
+        return batchRepository.save(batch);
+    }
+
+    /** 只解析并分类，不写库。返回每个条目的状态：add / conflict / invalid */
+    public Map<String, Object> preview(JsonNode body) {
+        Parsed parsed = parse(body);
+        List<Map<String, Object>> items = new ArrayList<>();
+        int conflicts = 0;
+        for (Job job : parsed.jobs()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("company", job.getCompany());
+            item.put("title", job.getTitle());
+            item.put("salary", job.getSalary());
+            item.put("rawLocation", job.getRawLocation());
+            var existing = jobService.findDuplicate(job);
+            boolean duplicate = existing.isPresent();
+            if (duplicate) conflicts++;
+            item.put("status", duplicate ? "conflict" : "add");
+            item.put("existingId", duplicate ? existing.get().getId() : null);
+            items.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("received", parsed.jobs().size());
+        result.put("invalid", parsed.invalid());
+        result.put("add", parsed.jobs().size() - conflicts);
+        result.put("conflict", conflicts);
+        result.put("items", items);
+        return result;
+    }
+
+    private Parsed parse(JsonNode body) {
         JsonNode array = body.isArray() ? body : body.path("jobs");
         if (!array.isArray()) {
             throw new IllegalArgumentException("请求体需要是数组，或者包含 jobs 数组的对象");
@@ -78,17 +129,13 @@ public class ImportService {
             Job job = new Job();
             job.setCompany(company);
             job.setTitle(title);
-            // 地点字段与手动录入统一：优先 rawLocation/location/raw_location，
-            // 最后兼容抓取脚本惯用的 city。任一命中即作为原始地点交给 normalizeRegion 拆分。
             job.setRawLocation(firstText(node, "rawLocation", "location", "raw_location", "city"));
             job.setSalary(text(node, "salary"));
-            // url 做协议校验：只接受 http/https，javascript: 等协议置空，避免脏数据入库
             String url = text(node, "url");
             if (url != null && !isHttpUrl(url)) {
                 log.warn("导入岗位 {} / {} 的 url 协议不被接受，已忽略：{}", company, title, url);
                 url = null;
             }
-            // 与 Job.url 列长度一致；超长链接（多为一次性 tracking 参数）不入库，避免整批 409
             if (url != null && url.length() > 2048) {
                 log.warn("导入岗位 {} / {} 的 url 超过 2048 字符，已忽略：{}", company, title, url);
                 url = null;
@@ -96,24 +143,11 @@ public class ImportService {
             job.setUrl(url);
             job.setSkills(text(node, "skills"));
             job.setJdText(text(node, "jdText") != null ? text(node, "jdText") : text(node, "jd"));
-            // 抓取脚本可能已经把时长/出勤算好了，有就直接用
-            Integer months = number(node, "months");
-            Integer days = number(node, "days");
-            job.setMonths(months);
-            job.setDays(days);
+            job.setMonths(number(node, "months"));
+            job.setDays(number(node, "days"));
             jobs.add(job);
         }
-        int added = jobService.importJobs(jobs);
-
-        ImportBatch batch = new ImportBatch();
-        batch.setSource(source);
-        batch.setChannel(channel);
-        batch.setReceived(jobs.size());
-        batch.setAdded(added);
-        batch.setSkipped(jobs.size() - added);
-        batch.setInvalid(invalid);
-        batch.setCreatedAt(LocalDateTime.now());
-        return batchRepository.save(batch);
+        return new Parsed(jobs, invalid);
     }
 
     /** 定时扫描投放目录 */

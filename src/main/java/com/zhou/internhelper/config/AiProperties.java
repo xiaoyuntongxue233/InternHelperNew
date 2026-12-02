@@ -3,6 +3,8 @@ package com.zhou.internhelper.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 模型调用配置。密钥和单价全部通过环境变量注入，不写入仓库。
@@ -39,6 +41,9 @@ public class AiProperties {
 
     /** 连接与读取超时，毫秒 */
     private int timeoutMs = 8000;
+
+    /** 允许访问的内网主机白名单（如内网 Ollama/LocalAI），默认空即只允许公网 */
+    private List<String> allowedHosts = List.of();
 
     public String getBaseUrl() { return baseUrl; }
     public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
@@ -81,4 +86,11 @@ public class AiProperties {
 
     public int getTimeoutMs() { return timeoutMs; }
     public void setTimeoutMs(int timeoutMs) { this.timeoutMs = timeoutMs; }
+
+    public List<String> getAllowedHosts() {
+        if (allowedHosts == null) return List.of();
+        return allowedHosts.stream().filter(s -> s != null && !s.isBlank())
+                .map(String::trim).collect(Collectors.toList());
+    }
+    public void setAllowedHosts(List<String> allowedHosts) { this.allowedHosts = allowedHosts; }
 }

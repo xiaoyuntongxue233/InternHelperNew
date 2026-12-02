@@ -103,6 +103,30 @@ class UrlExtractionServiceTest {
     }
 
     @Test
+    void 成功任务回传原文与截图标记() {
+        Map<String, Object> summary = new java.util.LinkedHashMap<>(okDraft());
+        summary.put("text", "岗位正文：熟悉 Java、SpringBoot");
+        summary.put("jdLocated", true);
+        summary.put("screenshotReady", false);
+        StubService service = new StubService(summary);
+        String jobId = service.submit("https://www.zhipin.com/job_detail/z.html").jobId();
+        var status = waitFor(service, jobId);
+
+        assertEquals("SUCCESS", status.status());
+        assertEquals("岗位正文：熟悉 Java、SpringBoot", status.pageText());
+        assertTrue(status.jdLocated());
+        assertFalse(status.screenshotReady());
+    }
+
+    @Test
+    void 截图读取拒绝非法任务编号() {
+        StubService service = new StubService(okDraft());
+        assertNull(service.screenshot("not-hex"));
+        assertNull(service.screenshot(""));
+        assertNull(service.screenshot("0123456789abcdef0123456789abcdef"));
+    }
+
+    @Test
     void 同时最多两个取数任务() {
         StubService service = new StubService(okDraft(), null, 400);
         service.submit("https://www.zhipin.com/job_detail/a.html");
@@ -110,5 +134,45 @@ class UrlExtractionServiceTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> service.submit("https://www.zhipin.com/job_detail/c.html"));
         assertTrue(e.getMessage().contains("最多处理 2"));
+    }
+
+    @Test
+    void 抽取失败原因回传到状态() {
+        Map<String, Object> result = new java.util.HashMap<>(okDraft());
+        result.put("extractError", "API Key 余额不足，请充值或更换 Key");
+        StubService service = new StubService(result);
+        String jobId = service.submit("https://www.zhipin.com/job_detail/x.html").jobId();
+        UrlExtractionService.StatusResult status = waitFor(service, jobId);
+        assertEquals("SUCCESS", status.status());
+        assertEquals("API Key 余额不足，请充值或更换 Key", status.extractError());
+    }
+
+    @Test
+    void 无抽取失败时错误字段为空() {
+        StubService service = new StubService(okDraft());
+        String jobId = service.submit("https://www.zhipin.com/job_detail/y.html").jobId();
+        UrlExtractionService.StatusResult status = waitFor(service, jobId);
+        assertEquals("", status.extractError());
+    }
+
+    @Test
+    void 内网与元数据地址在提交时被拒绝() {
+        StubService service = new StubService(okDraft());
+        for (String u : List.of("http://127.0.0.1:9200", "http://192.168.1.1/admin",
+                "http://169.254.169.254/latest/meta-data", "http://localhost:8080")) {
+            assertThrows(IllegalArgumentException.class, () -> service.submit(u), u);
+        }
+        assertEquals(0, service.calls, "内网地址不应启动脚本");
+    }
+
+    @Test
+    void 最终落地URL为内网时服务端复核拒绝() {
+        Map<String, Object> summary = new java.util.LinkedHashMap<>(okDraft());
+        summary.put("finalUrl", "http://169.254.169.254/latest/meta-data");
+        StubService service = new StubService(summary);
+        String jobId = service.submit("https://www.zhipin.com/job_detail/x.html").jobId();
+        var status = waitFor(service, jobId);
+        assertEquals("FAILED", status.status(), "跳转到内网应判失败，不回显正文");
+        assertNull(status.draft());
     }
 }

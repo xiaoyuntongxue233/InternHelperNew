@@ -117,7 +117,8 @@ public class GreetingService {
         String template = s.template() == null ? "concise" : s.template();
         boolean free = "free".equalsIgnoreCase(template);
         Facts facts = buildFacts(job, profileOverride, styleOverride, template);
-        GreetingTemplateService.Rendered rendered = templateService.render(facts.style(), facts.variables());
+        String effectiveTemplate = templateService.effectiveTemplateId(template, facts.style());
+        GreetingTemplateService.Rendered rendered = templateService.renderById(effectiveTemplate, facts.variables());
         String draft = rendered.text();
 
         String engine = s.engine() == null ? "RULE" : s.engine();
@@ -237,6 +238,11 @@ public class GreetingService {
     }
 
     /** 委托给独立校验器：数值精确匹配 + 技能白名单 + AI 提及开关 + 字数/学校/学历 */
+    /** 供模板预览使用：用当前资料与指定岗位构造确定性事实变量 */
+    public Map<String, String> variablesFor(Job job, CandidateProfile profileOverride) {
+        return buildFacts(job, profileOverride, null, "concise").variables();
+    }
+
     private Validation validate(String message, Facts facts) {
         GreetingValidator.Result r = validator.validate(message, facts.variables(),
                 facts.months(), facts.days(), facts.minLen(), facts.maxLen());

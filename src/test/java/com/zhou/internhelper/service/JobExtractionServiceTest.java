@@ -279,4 +279,14 @@ class JobExtractionServiceTest {
         assertEquals(0, BigDecimal.ZERO.compareTo(usages.get(0).getCostCny()));
         assertEquals(0, BigDecimal.ZERO.compareTo(usedCost.get()));
     }
+
+    @Test
+    void 上游原始错误被识别为需脱敏() throws Exception {
+        var m = JobExtractionService.class.getDeclaredMethod("looksLikeRawUpstream", String.class);
+        m.setAccessible(true);
+        assertTrue((Boolean) m.invoke(null, "402 Payment Required: {\"error\":{\"message\":\"Insufficient Balance (request_id: abc)\"}}"));
+        assertTrue((Boolean) m.invoke(null, "请求失败 request_id: xyz"));
+        assertFalse((Boolean) m.invoke(null, "API Key 余额不足，请充值或更换 Key"));
+        assertFalse((Boolean) m.invoke(null, "模型接口拒绝请求（HTTP 400），请检查接口地址与模型名"));
+    }
 }

@@ -58,7 +58,9 @@ public class UrlExtractionService {
     public record SubmitResult(String jobId, String status) {
     }
 
-    public record StatusResult(String status, Map<String, Object> draft, String message) {
+    public record StatusResult(String status, Map<String, Object> draft, String message,
+                               String pageText, boolean jdLocated, boolean screenshotReady,
+                               String extractError) {
     }
 
     /** 任务状态可变对象：写入在线程池，读取在 HTTP 线程，全部 volatile + synchronized */
@@ -66,15 +68,28 @@ public class UrlExtractionService {
         private volatile String status = "RUNNING";
         private volatile Map<String, Object> draft;
         private volatile String message = "";
+        private volatile String pageText = "";
+        private volatile boolean jdLocated = false;
+        private volatile boolean screenshotReady = false;
+        private volatile String extractError = "";
         private final Instant updatedAt = Instant.now();
 
         public String status() { return status; }
         public Map<String, Object> draft() { return draft; }
         public String message() { return message; }
+        public String pageText() { return pageText; }
+        public boolean jdLocated() { return jdLocated; }
+        public boolean screenshotReady() { return screenshotReady; }
+        public String extractError() { return extractError; }
         public Instant updatedAt() { return updatedAt; }
 
-        synchronized void succeed(Map<String, Object> draft) {
+        synchronized void succeed(Map<String, Object> draft, String pageText,
+                                  boolean jdLocated, boolean screenshotReady, String extractError) {
             this.draft = draft;
+            this.pageText = pageText == null ? "" : pageText;
+            this.jdLocated = jdLocated;
+            this.screenshotReady = screenshotReady;
+            this.extractError = extractError == null ? "" : extractError;
             this.status = "SUCCESS";
             this.message = "";
         }
@@ -89,6 +104,8 @@ public class UrlExtractionService {
         if (!StringUtils.hasText(url) || !URL_ONLY.matcher(url.trim()).matches()) {
             throw new IllegalArgumentException("请提供 http/https 开头的岗位链接");
         }
+        // M-2：只校验格式不够，拒绝内网/本机/元数据地址，防止借浏览器登录态探测内网
+        SafeUrlValidator.validatePublicTarget(url.trim());
         prune();
         long running = jobs.values().stream().filter(s -> "RUNNING".equals(s.status())).count();
         if (running >= MAX_RUNNING) {
@@ -108,12 +125,23 @@ public class UrlExtractionService {
         if (state == null) {
             throw new IllegalArgumentException("任务不存在或已过期，请重新提交");
         }
-        return new StatusResult(state.status(), state.draft(), state.message());
+        return new StatusResult(state.status(), state.draft(), state.message(),
+                state.pageText(), state.jdLocated(), state.screenshotReady(), state.extractError());
     }
 
     private void prune() {
         Instant cutoff = Instant.now().minus(KEEP_HOURS, ChronoUnit.HOURS);
-        jobs.entrySet().removeIf(e -> e.getValue().updatedAt().isBefore(cutoff));
+        jobs.entrySet().removeIf(e -> {
+            JobState s = e.getValue();
+            if (s.updatedAt().isBefore(cutoff)) {
+                if (s.screenshotReady()) {
+                    deleteQuietly(Paths.get(System.getProperty("java.io.tmpdir"),
+                            "intern-helper-url-extract", e.getKey() + ".png"));
+                }
+                return true;
+            }
+            return false;
+        });
     }
 
     private void run(String jobId, String url) {
@@ -128,17 +156,44 @@ public class UrlExtractionService {
             shot = dir.resolve(jobId + ".png");
             logFile = dir.resolve(jobId + ".log");
             Map<String, Object> summary = runScript(url, out, shot, logFile);
+            // M-2 服务端复核：脚本回传的最终落地 URL 必须仍是公网地址，
+            // 防止脚本层校验被绕过（如脚本版本过旧）后内网页面内容被回显
+            Object finalUrl = summary.get("finalUrl");
+            if (finalUrl instanceof String && !((String) finalUrl).isBlank()) {
+                SafeUrlValidator.validatePublicTarget((String) finalUrl);
+            }
             Object raw = summary.get("draft");
             @SuppressWarnings("unchecked")
             Map<String, Object> draft = raw instanceof Map<?, ?> ? (Map<String, Object>) raw : Map.of();
-            state.succeed(draft);
+            Object rawText = summary.get("text");
+            boolean jdLocated = Boolean.TRUE.equals(summary.get("jdLocated"));
+            boolean screenshotReady = Boolean.TRUE.equals(summary.get("screenshotReady"));
+            Object rawError = summary.get("extractError");
+            state.succeed(draft, rawText instanceof String ? (String) rawText : "",
+                    jdLocated, screenshotReady, rawError instanceof String ? (String) rawError : "");
         } catch (Exception e) {
             log.warn("网址抽取任务 {} 失败：{}", jobId, e.getMessage());
             state.fail(readTail(logFile, e.getMessage()));
         } finally {
             deleteQuietly(out);
-            deleteQuietly(shot);
             deleteQuietly(logFile);
+            // 兜底截图保留至任务过期（prune），其余情况立即删除
+            if (!state.screenshotReady()) deleteQuietly(shot);
+        }
+    }
+
+    /** 读取兜底截图；仅当任务存在、已生成截图且未过期时返回字节，否则返回 null */
+    public byte[] screenshot(String jobId) {
+        if (!StringUtils.hasText(jobId) || !jobId.matches("[a-f0-9]{32}")) return null;
+        JobState state = jobs.get(jobId);
+        if (state == null || !state.screenshotReady()) return null;
+        Path shot = Paths.get(System.getProperty("java.io.tmpdir"), "intern-helper-url-extract", jobId + ".png");
+        if (!Files.exists(shot)) return null;
+        try {
+            return Files.readAllBytes(shot);
+        } catch (Exception e) {
+            log.warn("读取兜底截图 {} 失败：{}", jobId, e.getMessage());
+            return null;
         }
     }
 
@@ -185,25 +240,7 @@ public class UrlExtractionService {
     }
 
     private String resolveNode() throws Exception {
-        if (StringUtils.hasText(configuredNode) && Files.exists(Paths.get(configuredNode))) {
-            return configuredNode;
-        }
-        List<String> candidates = List.of(
-                "C:\\Users\\15266\\.workbuddy\\binaries\\node\\versions\\22.22.2-6\\node.exe",
-                "node"
-        );
-        for (String candidate : candidates) {
-            try {
-                Process p = new ProcessBuilder(candidate, "--version")
-                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
-                if (p.waitFor(5, TimeUnit.SECONDS) && p.exitValue() == 0) {
-                    return candidate;
-                }
-            } catch (Exception ignored) {
-                // 试下一个候选
-            }
-        }
-        throw new IllegalStateException("找不到 Node.js，请在 application.yml 配置 app.node-path");
+        return NodeResolver.resolve(configuredNode);
     }
 
     private static String readTail(Path log, String fallback) {

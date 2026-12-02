@@ -338,6 +338,27 @@ tr.focused td {
   background: var(--surface) !important;
 }
 
+.fav-count {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--soft, #eef7f4);
+  color: var(--primary, #1f6f63);
+  font-size: 11px;
+  text-align: center;
+}
+
+.fav-btn {
+  color: var(--muted, #667788) !important;
+  border-color: var(--line, #dfe6eb) !important;
+}
+
+.fav-btn.on {
+  color: #b8860b !important;
+  border-color: #d9b45b !important;
+}
+
 html[data-theme="dark"] ::placeholder {
   color: #8c96a2;
 }

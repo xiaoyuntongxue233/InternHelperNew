@@ -1,9 +1,11 @@
 package com.zhou.internhelper.controller;
 
+import com.zhou.internhelper.config.AiProperties;
 import com.zhou.internhelper.entity.AiUsage;
 import com.zhou.internhelper.repository.AiUsageRepository;
 import com.zhou.internhelper.service.AiGreetingClient;
 import com.zhou.internhelper.service.AiQuotaService;
+import com.zhou.internhelper.service.SafeUrlValidator;
 import com.zhou.internhelper.service.SettingsService;
 import org.springframework.web.bind.annotation.*;
 
@@ -25,13 +27,28 @@ public class SettingsController {
     private final AiQuotaService quota;
     private final AiGreetingClient aiClient;
     private final AiUsageRepository usageRepository;
+    private final AiProperties aiProperties;
 
+    /** 可信内网主机白名单，统一从 AiProperties 读取，避免多处配置不同步 */
+    private java.util.List<String> allowedHosts() {
+        return aiProperties == null ? java.util.List.of() : aiProperties.getAllowedHosts();
+    }
+
+    /** 兼容旧调用（4 参） */
     public SettingsController(SettingsService settings, AiQuotaService quota,
                               AiGreetingClient aiClient, AiUsageRepository usageRepository) {
+        this(settings, quota, aiClient, usageRepository, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SettingsController(SettingsService settings, AiQuotaService quota,
+                              AiGreetingClient aiClient, AiUsageRepository usageRepository,
+                              AiProperties aiProperties) {
         this.settings = settings;
         this.quota = quota;
         this.aiClient = aiClient;
         this.usageRepository = usageRepository;
+        this.aiProperties = aiProperties;
     }
 
     @GetMapping
@@ -66,6 +83,41 @@ public class SettingsController {
         SettingsService.SettingsSnapshot s = settings.snapshot();
         Map<String, String> b = body == null ? Map.of() : body;
         String baseUrl = value(b, "baseUrl", s.baseUrl());
+        // C-1：baseUrl 无论来自请求体还是快照，都必须通过主机白名单校验，
+        // 否则「临时内网地址 + 服务端真实 Key」会把 Key 外带/探测内网
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            try {
+                SafeUrlValidator.validateAiBaseUrl(baseUrl, allowedHosts());
+            } catch (IllegalArgumentException e) {
+                return AiGreetingClient.TestResult.failure(e.getMessage());
+            }
+        }
+        // 2) 按「本次实际使用的 Key」决定模式，而非当前快照开关：
+        //    用户临时填了新 Key（且不等于平台 Key）→ BYO，不占用平台额度；
+        //    留空或填的就是平台 Key → PLATFORM，走额度预检。
+        String provided = b.get("apiKey");
+        String platformKey = s.platformApiKey();
+        // C-1b：只有「用户临时传入的 Key」才允许临时 baseUrl——此时发出去的是用户自己的 Key，
+        // 不外带服务端凭据；只要用服务端真实 Key（BYO 已保存 Key 或平台 Key），
+        // baseUrl 就必须锁定到已保存的可信地址，否则会把真实 Key 发给任意公网地址。
+        boolean customKey = provided != null && !provided.isBlank()
+                && !provided.trim().equals(platformKey);
+        if (!customKey && !sameBaseUrl(baseUrl, s.baseUrl())) {
+            return AiGreetingClient.TestResult.failure(
+                    "使用已保存的 API Key 时，测试连接只能使用已保存的接口地址；"
+                            + "如需测试新地址，请同时填入新的 API Key。");
+        }
+        String apiKey;
+        boolean byo;
+        if (customKey) {
+            apiKey = provided.trim();
+            byo = true;
+        } else {
+            apiKey = s.activeApiKey();
+            byo = s.useByo();
+        }
+        String mode = byo ? "BYO" : "PLATFORM";
+
         String model = value(b, "model", s.model());
         Integer timeout = null;
         try {
@@ -76,22 +128,6 @@ public class SettingsController {
         } catch (NumberFormatException ignored) {
             timeout = null;
         }
-
-        // 2) 按「本次实际使用的 Key」决定模式，而非当前快照开关：
-        //    用户临时填了新 Key（且不等于平台 Key）→ BYO，不占用平台额度；
-        //    留空或填的就是平台 Key → PLATFORM，走额度预检。
-        String provided = b.get("apiKey");
-        String platformKey = s.platformApiKey();
-        String apiKey;
-        boolean byo;
-        if (provided != null && !provided.isBlank()) {
-            apiKey = provided.trim();
-            byo = !apiKey.equals(platformKey);
-        } else {
-            apiKey = s.activeApiKey();
-            byo = s.useByo();
-        }
-        String mode = byo ? "BYO" : "PLATFORM";
 
         // 3) 预检：仅 PLATFORM 模式受额度约束。测试请求固定 max_tokens=1，避免虚高误拒
         BigDecimal estimate = quota.estimateCost(AiGreetingClient.TEST_PROMPT, 1);
@@ -143,5 +179,19 @@ public class SettingsController {
     private String value(Map<String, String> body, String key, String fallback) {
         String v = body.get(key);
         return v == null || v.isBlank() ? fallback : v.trim();
+    }
+
+    /** baseUrl 等价判断：忽略首尾空白与结尾斜杠（endpoint() 本来也会去掉结尾斜杠） */
+    static boolean sameBaseUrl(String a, String b) {
+        String x = normalizeBase(a);
+        String y = normalizeBase(b);
+        return x.equals(y);
+    }
+
+    private static String normalizeBase(String s) {
+        if (s == null) return "";
+        String v = s.trim();
+        while (v.endsWith("/")) v = v.substring(0, v.length() - 1);
+        return v;
     }
 }

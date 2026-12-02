@@ -8,20 +8,43 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import java.net.URI;
+import java.util.Locale;
+import java.util.Set;
+
 /**
- * 最小安全响应头集：不引入 Spring Security / 鉴权，只补上不影响现有页面行为的头。
+ * 最小安全响应头集 + Host/Origin 白名单。
  *
- * CSP 特意写成兼容内联脚本的宽松策略——本项目 HTML 大量使用内联 <script>/<style>
- * 与 onclick，严格策略会导致页面直接失效。目标是阻止外部源加载，而非杜绝内联执行。
+ * <p>不引入 Spring Security / 鉴权；CSP 特意兼容内联脚本（本项目 HTML 大量内联
+ * script/style 与 onclick，严格策略会让页面失效），目标是阻止外部源加载。</p>
+ *
+ * <p>M-1：绑定回环只限制网络可达性，挡不住 DNS rebinding——恶意网页把域名重解析到
+ * 127.0.0.1 后即与本机同源。因此增加 Host 白名单（rebinding 后 Host 是攻击者域名）
+ * 与 Origin 校验（跨站写请求一律拒绝），对纯本机访问零影响。</p>
  */
 @Configuration
 public class SecurityHeadersConfig implements WebMvcConfigurer {
+
+    private static final Set<String> ALLOWED_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new HandlerInterceptor() {
             @Override
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                // M-1：Host 头白名单，挡住 DNS rebinding
+                String host = request.getServerName() == null ? "" : request.getServerName().toLowerCase(Locale.ROOT);
+                if (!isAllowedHost(host)) {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    return false;
+                }
+                // Origin 校验：跨站请求一律拒绝（同源或无 Origin 放行）
+                String origin = request.getHeader("Origin");
+                if (origin != null && !origin.isBlank() && !isAllowedOrigin(origin)) {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    return false;
+                }
+
                 response.setHeader("X-Content-Type-Options", "nosniff");
                 response.setHeader("X-Frame-Options", "DENY");
                 response.setHeader("Referrer-Policy", "no-referrer");
@@ -31,5 +54,26 @@ public class SecurityHeadersConfig implements WebMvcConfigurer {
                 return true;
             }
         });
+    }
+
+    /** Host 是否在白名单（供单测直接调用，包级可见） */
+    static boolean isAllowedHost(String host) {
+        if (host == null || host.isBlank()) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        while (h.startsWith("[")) h = h.substring(1);
+        while (h.endsWith("]")) h = h.substring(0, h.length() - 1);
+        if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        return ALLOWED_HOSTS.contains(h);
+    }
+
+    /** Origin 是否可信（同源或无 Origin 放行） */
+    static boolean isAllowedOrigin(String origin) {
+        if (origin == null || origin.isBlank()) return true;
+        try {
+            URI u = URI.create(origin.trim());
+            return isAllowedHost(u.getHost());
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

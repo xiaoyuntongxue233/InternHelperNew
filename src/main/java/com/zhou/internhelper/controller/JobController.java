@@ -11,6 +11,8 @@ import com.zhou.internhelper.service.SettingsService;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,13 +54,15 @@ public class JobController {
                                     @RequestParam(required = false) String city,
                                     @RequestParam(required = false) String district,
                                     @RequestParam(required = false) String category,
+                                    @RequestParam(required = false) Boolean favorite,
                                     @RequestParam(required = false) String q,
                                     @RequestParam(required = false) Long cursor,
                                     @RequestParam(required = false) Integer page,
                                     @RequestParam(required = false) String sort,
                                     @RequestParam(required = false) String order,
                                     @RequestParam(defaultValue = "15") int size) {
-        return jobService.search(status, province, city, district, category, q, cursor, page, sort, order, size);
+        return jobService.search(status, province, city, district, category, favorite,
+                q, cursor, page, sort, order, size);
     }
 
     @GetMapping("/{id}")
@@ -117,6 +121,73 @@ public class JobController {
     }
 
     /** 记录一次投递（幂等：同岗位当天复用一条记录） */
+    /** 收藏 / 取消收藏单个岗位 */
+    @PostMapping("/{id}/favorite")
+    public Job setFavorite(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        boolean favorite = Boolean.parseBoolean(String.valueOf(body.get("favorite")));
+        return jobService.setFavorite(id, favorite);
+    }
+
+    /** 批量收藏 / 取消收藏 */
+    @PostMapping("/batch/favorite")
+    public Map<String, Object> batchFavorite(@RequestBody Map<String, Object> body) {
+        Object raw = body.get("ids");
+        if (!(raw instanceof List<?> list)) {
+            throw new IllegalArgumentException("ids 必须是数组");
+        }
+        if (list.size() > 100) {
+            throw new IllegalArgumentException("批量收藏单次最多 100 条");
+        }
+        List<Long> ids = new ArrayList<>();
+        for (Object item : list) {
+            try {
+                ids.add(Long.valueOf(String.valueOf(item)));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("ids 包含非法岗位 ID");
+            }
+        }
+        boolean favorite = Boolean.parseBoolean(String.valueOf(body.get("favorite")));
+        int updated = jobService.batchSetFavorite(ids, favorite);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("updated", updated);
+        return result;
+    }
+
+    /** 跟进看板：按阶段分组，前端直接渲染四列 */
+    @GetMapping("/kanban")
+    public Map<String, Object> kanban() {
+        List<Job> jobs = jobService.kanbanJobs();
+        Map<String, List<Job>> grouped = new LinkedHashMap<>();
+        grouped.put("NEW", new ArrayList<>());
+        grouped.put("CONTACTED", new ArrayList<>());
+        grouped.put("INTERVIEW", new ArrayList<>());
+        grouped.put("CLOSED", new ArrayList<>());
+        for (Job job : jobs) {
+            String stage = jobService.normalizeStage(job.getStage());
+            grouped.computeIfAbsent(stage, k -> new ArrayList<>()).add(job);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("columns", grouped);
+        result.put("total", jobs.size());
+        result.put("today", LocalDate.now().toString());
+        return result;
+    }
+
+    /** 更新跟进阶段与下次跟进日期 */
+    @PostMapping("/{id}/followup")
+    public Job updateFollowup(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        LocalDate nextFollowAt = null;
+        Object raw = body.get("nextFollowAt");
+        if (raw != null && !String.valueOf(raw).isBlank()) {
+            try {
+                nextFollowAt = LocalDate.parse(String.valueOf(raw).trim());
+            } catch (DateTimeParseException e) {
+                throw new IllegalArgumentException("下次跟进日期格式应为 YYYY-MM-DD");
+            }
+        }
+        return jobService.updateFollowup(id, String.valueOf(body.get("stage")), nextFollowAt);
+    }
+
     @PostMapping("/{id}/contacted")
     public Map<String, Object> markContacted(@PathVariable Long id,
                                              @RequestBody(required = false) Map<String, String> body) {
