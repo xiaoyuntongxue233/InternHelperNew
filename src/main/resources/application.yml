@@ -82,6 +82,13 @@ ai:
   # 允许访问的内网主机白名单（逗号分隔，如内网 Ollama/LocalAI）；默认空=仅公网
   allowed-hosts: ${AI_ALLOWED_HOSTS:}
 
+# P2-3：接口契约自动生成，只暴露文档端点，不改任何现有 Controller 注解
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
 logging:
   level:
     root: info

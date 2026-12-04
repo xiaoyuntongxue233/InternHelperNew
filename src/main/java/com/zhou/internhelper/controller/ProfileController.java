@@ -1,8 +1,10 @@
 package com.zhou.internhelper.controller;
 
+import com.zhou.internhelper.dto.ProfilePatchRequest;
 import com.zhou.internhelper.entity.CandidateProfile;
 import com.zhou.internhelper.repository.CandidateProfileRepository;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -29,8 +31,16 @@ public class ProfileController {
         });
     }
 
+    /** P2-2 批 1：长度由 DTO 校验，月份/天数/字数的收敛仍走下方既有逻辑 */
     @PutMapping
-    public Map<String, Object> save(@RequestBody CandidateProfile patch) {
+    public Map<String, Object> save(@Valid @RequestBody ProfilePatchRequest patch) {
+        CandidateProfile target = new CandidateProfile();
+        patch.applyTo(target);
+        return save(target);
+    }
+
+    /** 兼容旧调用（含单测）；不参与 MVC 映射 */
+    public Map<String, Object> save(CandidateProfile patch) {
         CandidateProfile p = repo.findById(1L).orElseGet(() -> {
             CandidateProfile n = new CandidateProfile();
             n.setId(1L);

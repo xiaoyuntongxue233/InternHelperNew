@@ -1,13 +1,21 @@
 package com.zhou.internhelper.controller;
 
 import com.zhou.internhelper.config.AiProperties;
+import com.zhou.internhelper.dto.SettingsPatchRequest;
+import com.zhou.internhelper.dto.TestConnectionRequest;
 import com.zhou.internhelper.entity.AiUsage;
 import com.zhou.internhelper.repository.AiUsageRepository;
 import com.zhou.internhelper.service.AiGreetingClient;
 import com.zhou.internhelper.service.AiQuotaService;
 import com.zhou.internhelper.service.SafeUrlValidator;
 import com.zhou.internhelper.service.SettingsService;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -40,6 +48,8 @@ public class SettingsController {
         this(settings, quota, aiClient, usageRepository, null);
     }
 
+    // 两个构造器并存时 Spring 无法自行选择，必须在目标构造器上显式标注；
+    // 保留 4 参构造器只为兼容旧单测，运行时一律走下面这个 5 参版本。
     @org.springframework.beans.factory.annotation.Autowired
     public SettingsController(SettingsService settings, AiQuotaService quota,
                               AiGreetingClient aiClient, AiUsageRepository usageRepository,
@@ -61,8 +71,14 @@ public class SettingsController {
         return map;
     }
 
+    /** P2-2 批 1：边界格式由 DTO + Bean Validation 拦截，业务规则仍走 Service */
     @PutMapping
-    public Map<String, Object> save(@RequestBody Map<String, Object> patch) {
+    public Map<String, Object> save(@Valid @RequestBody SettingsPatchRequest patch) {
+        return save(patch.toPatch());
+    }
+
+    /** 兼容旧调用（含单测）；不参与 MVC 映射 */
+    public Map<String, Object> save(Map<String, Object> patch) {
         settings.validatePatch(patch);
         SettingsService.SettingsSnapshot s = settings.update(patch);
         String activeKey = s.useByo() ? s.byoApiKey() : s.platformApiKey();
@@ -73,8 +89,29 @@ public class SettingsController {
         return map;
     }
 
+    /** P2-2 批 1：临时 Key 只在本次请求内存活，参数形态由 DTO 约束 */
     @PostMapping("/test-connection")
-    public AiGreetingClient.TestResult test(@RequestBody(required = false) Map<String, String> body) {
+    public AiGreetingClient.TestResult test(@Valid @RequestBody(required = false) TestConnectionRequest dto) {
+        return test(dto == null ? Map.of() : toBody(dto));
+    }
+
+    private static Map<String, String> toBody(TestConnectionRequest dto) {
+        Map<String, String> body = new LinkedHashMap<>();
+        put(body, "apiKey", dto.apiKey());
+        put(body, "baseUrl", dto.baseUrl());
+        put(body, "model", dto.model());
+        put(body, "timeoutMs", dto.timeoutMs());
+        return body;
+    }
+
+    private static void put(Map<String, String> body, String key, String value) {
+        if (value != null) {
+            body.put(key, value);
+        }
+    }
+
+    /** 兼容旧调用（含单测）；不参与 MVC 映射 */
+    public AiGreetingClient.TestResult test(Map<String, String> body) {
         // 1) 限流：所有尝试（含失败）都占名额，防止无鉴权场景下反复点击刷接口
         if (!quota.tryAcquireTestSlot()) {
             return AiGreetingClient.TestResult.failure("测试过于频繁，请 60 秒后再试。");

@@ -1,6 +1,9 @@
 package com.zhou.internhelper.controller;
 
+import com.zhou.internhelper.dto.ChatStageApplyRequest;
+import com.zhou.internhelper.dto.IdsRequest;
 import com.zhou.internhelper.service.ChatStageSyncService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,8 +27,18 @@ public class ChatStageController {
         this.sync = sync;
     }
 
+    /** P2-2 批 3：ID 列表由 DTO 校验，单次 10 条上限仍由 Service 控制 */
     @PostMapping("/preview")
-    public Map<String, Object> preview(@RequestBody Map<String, Object> body) {
+    public Map<String, Object> preview(@Valid @RequestBody(required = false) IdsRequest request) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (request != null) {
+            body.put("ids", request.ids());
+        }
+        return preview(body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> preview(Map<String, Object> body) {
         Object raw = body == null ? null : body.get("ids");
         if (!(raw instanceof List<?> list) || list.isEmpty()) {
             throw new IllegalArgumentException("请提供 ids 数组");
@@ -57,13 +70,23 @@ public class ChatStageController {
     }
 
     @PostMapping("/apply")
-    public Map<String, Object> apply(@RequestBody Map<String, Object> body) {
+    public Map<String, Object> apply(@Valid @RequestBody ChatStageApplyRequest request) {
+        return apply(request.items());
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> apply(Map<String, Object> body) {
         Object raw = body == null ? null : body.get("items");
         if (!(raw instanceof List<?> list)) {
             throw new IllegalArgumentException("请提供 items 数组");
         }
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>) list;
+        return apply(items);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> apply(List<Map<String, Object>> items) {
         int updated = sync.apply(items);
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("updated", updated);

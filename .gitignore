@@ -10,6 +10,8 @@ ui2.png
 
 # 构建产物
 *.jar
+# Maven Wrapper（经典 jar 模式需要；当前 only-script 模式不产出该 jar，保留例外以防切换模式后失效）
+!/.mvn/wrapper/maven-wrapper.jar
 /archive/
 /ci-reports/
 
@@ -19,7 +21,6 @@ apitest.py
 ui3.png
 ui_add.png
 sorttest.py
-apitest.py
 gen_backfill.py
 backfill.sql
 ui4.png
@@ -32,7 +33,10 @@ extracted_draft.json
 extracted_draft.txt
 jd_screenshot.png
 
-# 公开仓库只保留 README.md，其余交付/内部文档本地留存、不入库
+# 内部文档与历史归档：本地留存，不进公开仓库
 1119交接.md
+/docs/archive/
 ROADMAP.md
 修改方案/
+安全审查方案/
+规范化方案/

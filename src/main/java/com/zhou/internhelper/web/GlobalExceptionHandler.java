@@ -79,8 +79,14 @@ public class GlobalExceptionHandler {
                 .body(body(500, "服务器内部错误，请查看服务端日志"));
     }
 
+    /**
+     * P2-1：错误响应在既有 {@code code}/{@code message} 上补 {@code success:false}，
+     * 与写接口的 {@code success:true} 形成最小公共字段约定。不引入 {@code {code,data}} 包裹，
+     * 前端既有「按 message 判断」的逻辑不受影响。
+     */
     private Map<String, Object> body(int code, String message) {
         Map<String, Object> map = new LinkedHashMap<>();
+        map.put("success", false);
         map.put("code", code);
         map.put("message", message);
         return map;

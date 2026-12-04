@@ -32,6 +32,14 @@ class SecurityHeadersConfigTest {
     }
 
     @Test
+    void P3_3去掉unsafe_eval但保留unsafe_inline() {
+        String csp = SecurityHeadersConfig.cspValue();
+        assertFalse(csp.contains("unsafe-eval"), "P3-3 应去掉 unsafe-eval");
+        assertTrue(csp.contains("'unsafe-inline'"), "去 inline 属于 P3.4，本阶段仍保留");
+        assertTrue(csp.contains("default-src 'self'"));
+    }
+
+    @Test
     void 跨站Origin被拒绝() {
         assertFalse(SecurityHeadersConfig.isAllowedOrigin("http://evil.com"));
         assertFalse(SecurityHeadersConfig.isAllowedOrigin("http://localhost.evil.com"));

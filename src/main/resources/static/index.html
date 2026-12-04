@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>实习投递助手</title>
   <script src="/theme.js"></script>
+  <script src="/app.js"></script>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f5f7fa; color: #222; }
@@ -260,19 +261,6 @@
   let sortField = null;
   let sortOrder = 'desc';
 
-  async function api(path, options) {
-    const res = await fetch(path, options);
-    if (!res.ok) {
-      // 优先显示后端 message（全局异常处理器返回 {code,message}），否则退回状态码
-      let msg = '请求失败 ' + res.status;
-      try {
-        const d = await res.json();
-        if (d && d.message) msg = d.message;
-      } catch (_) { /* 非 JSON 响应（如 405 的空响应）保留状态码文案 */ }
-      throw new Error(msg);
-    }
-    return res.json();
-  }
 
   async function initRegions() {
     const tree = await api('/api/jobs/regions/tree');

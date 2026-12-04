@@ -1,5 +1,12 @@
 package com.zhou.internhelper.controller;
 
+import com.zhou.internhelper.dto.ContactedBatchRequest;
+import com.zhou.internhelper.dto.ContactedItem;
+import com.zhou.internhelper.dto.FavoriteRequest;
+import com.zhou.internhelper.dto.FollowupRequest;
+import com.zhou.internhelper.dto.GreetingSaveRequest;
+import com.zhou.internhelper.dto.IdsRequest;
+import com.zhou.internhelper.dto.SingleFavoriteRequest;
 import com.zhou.internhelper.entity.GreetingVersion;
 import com.zhou.internhelper.entity.Job;
 import com.zhou.internhelper.repository.JobRepository;
@@ -8,6 +15,11 @@ import com.zhou.internhelper.service.GreetingVersionService;
 import com.zhou.internhelper.service.JobService;
 import com.zhou.internhelper.service.RegionCatalog;
 import com.zhou.internhelper.service.SettingsService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -98,8 +110,17 @@ public class JobController {
     }
 
     /** 手动编辑保存为一条新版本 */
+    /** P2-2 批 2：话术内容长度由 DTO 校验，版本留痕逻辑不变 */
     @PutMapping("/{id}/greeting")
-    public Map<String, Object> saveGreeting(@PathVariable Long id, @RequestBody Map<String, String> body) {
+    public Map<String, Object> saveGreeting(@PathVariable Long id,
+                                            @Valid @RequestBody GreetingSaveRequest request) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("message", request.message());
+        return saveGreeting(id, body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> saveGreeting(Long id, Map<String, String> body) {
         Job job = jobService.get(id);
         String message = body.get("message");
         if (message == null || message.isBlank()) {
@@ -123,14 +144,29 @@ public class JobController {
     /** 记录一次投递（幂等：同岗位当天复用一条记录） */
     /** 收藏 / 取消收藏单个岗位 */
     @PostMapping("/{id}/favorite")
-    public Job setFavorite(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public Job setFavorite(@PathVariable Long id, @Valid @RequestBody SingleFavoriteRequest request) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("favorite", request.favorite());
+        return setFavorite(id, body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Job setFavorite(Long id, Map<String, Object> body) {
         boolean favorite = Boolean.parseBoolean(String.valueOf(body.get("favorite")));
         return jobService.setFavorite(id, favorite);
     }
 
     /** 批量收藏 / 取消收藏 */
     @PostMapping("/batch/favorite")
-    public Map<String, Object> batchFavorite(@RequestBody Map<String, Object> body) {
+    public Map<String, Object> batchFavorite(@Valid @RequestBody FavoriteRequest request) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ids", request.ids());
+        body.put("favorite", request.favorite());
+        return batchFavorite(body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> batchFavorite(Map<String, Object> body) {
         Object raw = body.get("ids");
         if (!(raw instanceof List<?> list)) {
             throw new IllegalArgumentException("ids 必须是数组");
@@ -175,7 +211,12 @@ public class JobController {
 
     /** 更新跟进阶段与下次跟进日期 */
     @PostMapping("/{id}/followup")
-    public Job updateFollowup(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public Job updateFollowup(@PathVariable Long id, @Valid @RequestBody FollowupRequest request) {
+        return updateFollowup(id, request.toBody());
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Job updateFollowup(Long id, Map<String, Object> body) {
         LocalDate nextFollowAt = null;
         Object raw = body.get("nextFollowAt");
         if (raw != null && !String.valueOf(raw).isBlank()) {
@@ -190,7 +231,18 @@ public class JobController {
 
     @PostMapping("/{id}/contacted")
     public Map<String, Object> markContacted(@PathVariable Long id,
-                                             @RequestBody(required = false) Map<String, String> body) {
+                                             @Valid @RequestBody(required = false) ContactedItem request) {
+        Map<String, String> body = new LinkedHashMap<>();
+        if (request != null) {
+            putIfPresent(body, "message", request.message());
+            putIfPresent(body, "success", request.success());
+            putIfPresent(body, "failReason", request.failReason());
+        }
+        return markContacted(id, body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> markContacted(Long id, Map<String, String> body) {
         String message = body == null ? null : body.get("message");
         boolean success = body == null || body.get("success") == null || Boolean.parseBoolean(body.get("success"));
         String failReason = body == null ? null : body.get("failReason");
@@ -215,7 +267,16 @@ public class JobController {
 
     /** 批量生成话术：AI/HYBRID ≤10 条，RULE ≤30 条；复用既有额度预留，不加事务（外部 IO） */
     @PostMapping("/batch/greeting")
-    public Map<String, Object> batchGreeting(@RequestBody Map<String, List<Long>> body) {
+    public Map<String, Object> batchGreeting(@Valid @RequestBody(required = false) IdsRequest request) {
+        Map<String, List<Long>> body = new LinkedHashMap<>();
+        if (request != null) {
+            body.put("ids", request.ids());
+        }
+        return batchGreeting(body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> batchGreeting(Map<String, List<Long>> body) {
         List<Long> ids = body == null ? null : body.get("ids");
         if (ids == null || ids.isEmpty()) {
             throw new IllegalArgumentException("请提供 ids");
@@ -256,12 +317,17 @@ public class JobController {
      * 用 record 显式声明 List<Long>，避免 Map<String,Object> 下 Jackson 把整数推断为 Integer，
      * 导致遍历 for(Long id : ids) 时 ClassCastException（Integer cannot be cast to Long）。
      */
-    public record BatchStatusRequest(List<Long> ids, String status) {
+    public record BatchStatusRequest(
+            @NotEmpty(message = "请提供 ids") List<@NotNull(message = "岗位 ID 不能为空") Long> ids,
+            @NotBlank(message = "岗位状态不能为空")
+            @Pattern(regexp = "NEW|CONTACTED|SKIPPED", message = "岗位状态只能是 NEW / CONTACTED / SKIPPED")
+            String status
+    ) {
     }
 
     /** 批量改状态：状态走白名单，逐条走 updateStatus（软删岗位视为不存在） */
     @PostMapping("/batch/status")
-    public Map<String, Object> batchStatus(@RequestBody(required = false) BatchStatusRequest body) {
+    public Map<String, Object> batchStatus(@Valid @RequestBody(required = false) BatchStatusRequest body) {
         List<Long> ids = body == null ? null : body.ids();
         String status = body == null ? null : body.status();
         if (ids == null || ids.isEmpty()) {
@@ -296,7 +362,16 @@ public class JobController {
 
     /** 批量软删：保留投递记录引用，单条失败不中断整批 */
     @PostMapping("/batch/delete")
-    public Map<String, Object> batchDelete(@RequestBody Map<String, List<Long>> body) {
+    public Map<String, Object> batchDelete(@Valid @RequestBody(required = false) IdsRequest request) {
+        Map<String, List<Long>> body = new LinkedHashMap<>();
+        if (request != null) {
+            body.put("ids", request.ids());
+        }
+        return batchDelete(body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> batchDelete(Map<String, List<Long>> body) {
         List<Long> ids = body == null ? null : body.get("ids");
         if (ids == null || ids.isEmpty()) {
             throw new IllegalArgumentException("请提供 ids");
@@ -327,7 +402,12 @@ public class JobController {
     /** 批量标记已投：复用单条 markContacted（幂等 + 状态保护） */
     @Transactional
     @PostMapping("/batch/contacted")
-    public Map<String, Object> batchContacted(@RequestBody List<Map<String, String>> items) {
+    public Map<String, Object> batchContacted(@Valid @RequestBody ContactedBatchRequest request) {
+        return batchContacted(request.toItems());
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> batchContacted(List<Map<String, String>> items) {
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("请提供 items");
         }
@@ -390,6 +470,12 @@ public class JobController {
     }
 
     // ==================== 内部辅助 ====================
+
+    private static void putIfPresent(Map<String, String> body, String key, String value) {
+        if (value != null) {
+            body.put(key, value);
+        }
+    }
 
     private void appendVersion(Long jobId, GreetingService.Greeting g, String source) {
         GreetingVersion v = new GreetingVersion();

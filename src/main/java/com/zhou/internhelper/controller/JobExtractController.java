@@ -1,6 +1,8 @@
 package com.zhou.internhelper.controller;
 
 import com.zhou.internhelper.service.JobExtractionService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -25,11 +27,11 @@ public class JobExtractController {
         this.extractionService = extractionService;
     }
 
-    public record ExtractRequest(String pageText) {
+    public record ExtractRequest(@NotBlank(message = "请粘贴页面文本") String pageText) {
     }
 
     @PostMapping("/extract")
-    public Map<String, Object> extract(@RequestBody(required = false) ExtractRequest body) {
+    public Map<String, Object> extract(@Valid @RequestBody(required = false) ExtractRequest body) {
         if (body == null || !StringUtils.hasText(body.pageText())) {
             throw new IllegalArgumentException("请粘贴页面文本");
         }

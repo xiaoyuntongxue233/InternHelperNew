@@ -1,11 +1,14 @@
 package com.zhou.internhelper.controller;
 
+import com.zhou.internhelper.dto.TemplatePreviewRequest;
+import com.zhou.internhelper.dto.TemplateWriteRequest;
 import com.zhou.internhelper.entity.CandidateProfile;
 import com.zhou.internhelper.entity.Job;
 import com.zhou.internhelper.repository.CandidateProfileRepository;
 import com.zhou.internhelper.service.GreetingService;
 import com.zhou.internhelper.service.GreetingTemplateService;
 import com.zhou.internhelper.service.JobService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,14 +50,25 @@ public class GreetingTemplateController {
         return result;
     }
 
+    /** P2-2 批 3：名称/内容长度由 DTO 校验，模板变量合法性仍由 Service 校验 */
     @PostMapping
-    public GreetingTemplateService.TemplateView create(@RequestBody Map<String, Object> body) {
+    public GreetingTemplateService.TemplateView create(@Valid @RequestBody TemplateWriteRequest request) {
+        return templates.create(request.name(), request.content());
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public GreetingTemplateService.TemplateView create(Map<String, Object> body) {
         return templates.create(text(body, "name"), text(body, "content"));
     }
 
     @PutMapping("/{code}")
     public GreetingTemplateService.TemplateView update(@PathVariable String code,
-                                                       @RequestBody Map<String, Object> body) {
+                                                       @Valid @RequestBody TemplateWriteRequest request) {
+        return templates.update(code, request.name(), request.content());
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public GreetingTemplateService.TemplateView update(String code, Map<String, Object> body) {
         return templates.update(code, text(body, "name"), text(body, "content"));
     }
 
@@ -67,7 +81,17 @@ public class GreetingTemplateController {
     }
 
     @PostMapping("/{code}/preview")
-    public Map<String, Object> preview(@PathVariable String code, @RequestBody Map<String, Object> body) {
+    public Map<String, Object> preview(@PathVariable String code,
+                                       @Valid @RequestBody(required = false) TemplatePreviewRequest request) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (request != null && request.jobId() != null) {
+            body.put("jobId", request.jobId());
+        }
+        return preview(code, body);
+    }
+
+    /** 兼容旧调用；不参与 MVC 映射 */
+    public Map<String, Object> preview(String code, Map<String, Object> body) {
         Object rawJobId = body == null ? null : body.get("jobId");
         Job job;
         if (rawJobId == null) {
