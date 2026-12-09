@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,6 +65,7 @@ public class GreetingService {
     private final AiQuotaService quota;
     private final GreetingProperties greetingProperties;
     private final SettingsService settings;
+    private final GreetingCache cache;
     /** 事实校验器：词典在构造时加载一次，重启生效 */
     private final GreetingValidator validator = new GreetingValidator();
 
@@ -77,7 +79,8 @@ public class GreetingService {
                            AiGreetingClient aiClient,
                            AiQuotaService quota,
                            GreetingProperties greetingProperties,
-                           SettingsService settings) {
+                           SettingsService settings,
+                           GreetingCache cache) {
         this.ruleRepository = ruleRepository;
         this.profileRepository = profileRepository;
         this.candidate = candidate;
@@ -86,6 +89,7 @@ public class GreetingService {
         this.quota = quota;
         this.greetingProperties = greetingProperties;
         this.settings = settings;
+        this.cache = cache;
     }
 
     public record Greeting(String message, String direction, int months, int days,
@@ -109,10 +113,18 @@ public class GreetingService {
 
     /** 兼容旧调用：自动读库里的个人资料 */
     public Greeting generate(Job job) {
-        return generate(job, null, null);
+        return generate(job, null, null, false);
     }
 
     public Greeting generate(Job job, CandidateProfile profileOverride, String styleOverride) {
+        return generate(job, profileOverride, styleOverride, false);
+    }
+
+    /**
+     * U-01：force=true 表示用户显式「重新生成」——绕过缓存并刷新；普通生成可命中缓存。
+     * 只对 AI / HYBRID 缓存，RULE 是确定性渲染、成本为零，直接返回。
+     */
+    public Greeting generate(Job job, CandidateProfile profileOverride, String styleOverride, boolean force) {
         SettingsSnapshot s = settings.snapshot();
         String template = s.template() == null ? "concise" : s.template();
         boolean free = "free".equalsIgnoreCase(template);
@@ -133,10 +145,47 @@ public class GreetingService {
             return new Greeting(draft, facts.direction(), facts.months(), facts.days(),
                     ADVICE, "RULE", rendered.templateId(), withClauseHint(List.of(), facts), false);
         }
-        if (free) {
-            return generateFreeWithAi(job, facts, draft, s);
+
+        // AI / HYBRID：构造缓存键（含岗位、引擎、模板、资料、promptVersion、Key 来源、风格）
+        String key = cacheKey(job, engine, free ? "free" : rendered.templateId(), profileOverride,
+                facts.style(), s);
+        if (!force) {
+            Optional<Greeting> hit = cache.get(key);
+            if (hit.isPresent()) {
+                log.debug("话术命中缓存 jobId={} engine={}", job.getId(), engine);
+                return hit.get();
+            }
         }
-        return generateWithAi(job, facts, rendered.templateId(), draft, s);
+
+        Greeting result = free
+                ? generateFreeWithAi(job, facts, draft, s)
+                : generateWithAi(job, facts, rendered.templateId(), draft, s);
+        // 只缓存真正调用模型成功的 AI 结果；额度不足 / 失败回退的 finishAi 结果不缓存，
+        // 避免把「额度用完」状态固化到 TTL 结束。
+        if ("AI".equalsIgnoreCase(result.engine()) && !result.quotaExceeded()
+                && (result.message() == null || !result.message().isEmpty())) {
+            cache.put(key, result);
+        }
+        return result;
+    }
+
+    private String cacheKey(Job job, String engine, String templateId, CandidateProfile profileOverride,
+                            String style, SettingsSnapshot s) {
+        CandidateProfile p = profileOverride != null
+                ? profileOverride
+                : profileRepository.findById(1L).orElse(null);
+        return cache.key(job.getId(), engine, templateId, cache.profileHash(p),
+                greetingProperties.getPromptVersion(), s.keySource(), style);
+    }
+
+    /** 岗位编辑 / 导入后失效该岗位的话术缓存 */
+    public void invalidateJob(Long jobId) {
+        cache.invalidateJob(jobId);
+    }
+
+    /** 模板增删改后失效全部话术缓存（模板内容变了但 templateId 可能不变） */
+    public void invalidateAll() {
+        cache.clear();
     }
 
     /**

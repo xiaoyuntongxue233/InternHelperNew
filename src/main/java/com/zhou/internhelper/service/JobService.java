@@ -143,8 +143,10 @@ public class JobService {
         params.put("q", qText == null ? null
                 : qText.replace("!", "!!").replace("%", "!%").replace("_", "!_"));
 
-        long total = count(params);
         boolean useOffset = page != null || sort != null;
+        // U-02：只有 offset 模式需要精确总数（算总页数 / 跳页）；
+        // 游标模式只用 hasMore 驱动「下一页」，跳过 COUNT(*) 降低深翻页开销，total 返回 -1 表示未知。
+        long total = useOffset ? count(params) : -1L;
 
         Map<String, Object> map = new LinkedHashMap<>();
         if (useOffset) {

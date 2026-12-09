@@ -49,6 +49,8 @@ app:
   script-dir: ${SCRIPT_DIR:../打招呼脚本}
   # 启动自检严格度：false=缺脚本仅告警不阻断；true=缺脚本/D 无法解析则启动失败
   script-strict: ${SCRIPT_STRICT:false}
+  # U-01：AI/HYBRID 话术结果缓存有效期（分钟）；仅进程内，重启失效
+  greeting-cache-ttl-minutes: ${GREETING_CACHE_TTL_MINUTES:30}
 
 # 话术生成：默认模板生成；配置 GREETING_ENGINE=AI 或 HYBRID 后启用模型润色
 greeting:

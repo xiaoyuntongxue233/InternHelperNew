@@ -77,7 +77,7 @@ public class BackupService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("format", FORMAT);
         result.put("version", VERSION);
-        result.put("appVersion", "0.14.3");
+        result.put("appVersion", "0.14.4");
         result.put("exportedAt", LocalDateTime.now().toString());
         result.put("counts", counts);
         result.put("tables", tables);

@@ -257,6 +257,7 @@
   let stack = [];
   let pageNo = 1;
   let totalPages = 1;
+  let cursorHasMore = false; // 游标模式：由后端 hasMore 决定是否还有下一页（total 固定 -1）
   // 默认不排序 → 走游标模式（顺序翻页、深翻页恒定耗时）；点表头排序才切到 offset 模式
   let sortField = null;
   let sortOrder = 'desc';
@@ -335,15 +336,23 @@
       totalPages = data.totalPages || 1;
       pageNo = data.page || pageNo;
     } else {
+      // 游标模式不再返回精确 total（-1），总页数由 hasMore 驱动：还有下一页就把上限放宽一页
       nextCursor = data.nextCursor;
-      totalPages = Math.max(1, Math.ceil(data.total / data.size));
+      cursorHasMore = !!data.hasMore;
+      totalPages = cursorHasMore ? pageNo + 1 : pageNo;
     }
 
-    document.getElementById('total').textContent = `符合条件的岗位：${data.total} 个`;
-    document.getElementById('pageInfo').textContent =
-      `共 ${data.total} 个岗位 · 第 ${pageNo} / ${totalPages} 页 · 每页 ${data.size} 条`;
+    const exactTotal = data.total >= 0;
+    document.getElementById('total').textContent = exactTotal
+      ? `符合条件的岗位：${data.total} 个`
+      : '符合条件的岗位（游标翻页，不统计总数）';
+    document.getElementById('pageInfo').textContent = exactTotal
+      ? `共 ${data.total} 个岗位 · 第 ${pageNo} / ${totalPages} 页 · 每页 ${data.size} 条`
+      : `第 ${pageNo} 页 · 每页 ${data.size} 条`;
     document.getElementById('btnPrev').disabled = pageNo <= 1;
-    document.getElementById('btnNext').disabled = pageNo >= totalPages;
+    document.getElementById('btnNext').disabled = data.mode === 'offset'
+      ? pageNo >= totalPages
+      : !cursorHasMore;
     document.getElementById('jumpPage').max = String(totalPages);
     updateArrows();
 
@@ -568,7 +577,7 @@
     const btn = document.getElementById('regen-' + id);
     if (force && btn) { btn.disabled = true; btn.textContent = '生成中…'; }
     try {
-      const g = await api(`/api/jobs/${id}/greeting`);
+      const g = await api(`/api/jobs/${id}/greeting${force ? '?force=true' : ''}`);
       renderGreet(id, g);
       wrap.style.display = '';
     } catch (e) {

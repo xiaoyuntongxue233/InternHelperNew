@@ -90,15 +90,18 @@ public class JobController {
     /** 修改岗位 */
     @PutMapping("/{id}")
     public Job update(@PathVariable Long id, @RequestBody Job patch) {
-        return jobService.update(id, patch);
+        Job updated = jobService.update(id, patch);
+        greetingService.invalidateJob(id); // U-01：岗位字段变了，旧话术缓存不再有效
+        return updated;
     }
 
-    /** 生成打招呼话术：生成即留痕一条草稿版本（不额外消耗 AI 额度） */
+    /** 生成打招呼话术：生成即留痕一条草稿版本（不额外消耗 AI 额度）；force=true 显式重新生成、绕过缓存 */
     @GetMapping("/{id}/greeting")
-    public Map<String, Object> greeting(@PathVariable Long id) {
+    public Map<String, Object> greeting(@PathVariable Long id,
+                                        @RequestParam(defaultValue = "false") boolean force) {
         Job job = jobService.get(id);
-        GreetingService.Greeting g = greetingService.generate(job);
-        appendVersion(job.getId(), g, "GENERATE");
+        GreetingService.Greeting g = greetingService.generate(job, null, null, force);
+        appendVersion(job.getId(), g, force ? "REGENERATE" : "GENERATE");
         return greetingVo(job, g);
     }
 

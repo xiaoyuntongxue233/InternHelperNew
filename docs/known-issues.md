@@ -10,7 +10,7 @@
 | C-1b（真实 Key 外带） | **已按裁定实现** | 保留 `/api/settings/test-connection` 临时 Key 传参的便利性；但**用服务端真实 Key 时 baseUrl 锁定为已保存地址**（忽略尾斜杠），只有临时 Key 才允许临时地址。前提：仅监听回环 + M-1 Host/Origin 生效 + 本机单人使用。若将来放宽监听地址、加反向代理或多用户化，必须重新封堵。 |
 | m-1（CSP 过宽） | 部分整改 | P3-3 已去掉 `unsafe-eval`；仍保留 `unsafe-inline`（HTML 内联脚本 / onclick 大量存在，一次去掉会破坏页面）。彻底去 inline 单列为 **P3.4** 独立子阶段，本轮不做。 |
 | m-2（备份接口无鉴权） | 接受 | `GET /api/backup` 无独立鉴权；M-1 已间接保护，响应带 `Cache-Control: no-store`，Key 为密文。备份文件须私密保存。 |
-| m-3（`SecretCipher` 弱密钥静默回退） | 接受（建议单独排期） | 密钥文件不可读时回退到环境派生密钥，用户不会察觉保护降级。改动成本低（回退改启动失败），但涉及部署方式，未纳入本轮。 |
+| m-3（`SecretCipher` 弱密钥静默回退） | **已解决**（v0.14.4 U-03） | 密钥文件不可读 / 为空 / 无法生成时直接启动失败并给出配置指引，不再静默回退到机器特征弱密钥；首次启动自动生成密钥文件的行为保留。 |
 | m-4（批量接口回显 `e.getMessage()`） | 接受 | `batch/greeting`、`batch/status`、`batch/delete`、`batch/contacted` 的逐条错误含原始异常文案；仅本机可见，且便于定位单条失败。全局异常处理器已对 500 脱敏。 |
 | m-5（MySQL SSL / 默认口令） | 接受 | 本机开发环境，`MYSQL_PASSWORD` 走环境变量，仓库无真实口令；生产部署需自行启用 TLS 与强口令。 |
 | m-6（`ddl-auto: update`） | **已解决** | P1 起由 Flyway 管理 schema，`ddl-auto=validate`，实体与表结构不一致会启动失败。 |

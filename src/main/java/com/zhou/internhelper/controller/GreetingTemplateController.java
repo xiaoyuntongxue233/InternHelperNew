@@ -53,28 +53,37 @@ public class GreetingTemplateController {
     /** P2-2 批 3：名称/内容长度由 DTO 校验，模板变量合法性仍由 Service 校验 */
     @PostMapping
     public GreetingTemplateService.TemplateView create(@Valid @RequestBody TemplateWriteRequest request) {
-        return templates.create(request.name(), request.content());
+        GreetingTemplateService.TemplateView view = templates.create(request.name(), request.content());
+        greeting.invalidateAll(); // U-01：模板变更使既有话术缓存失效
+        return view;
     }
 
     /** 兼容旧调用；不参与 MVC 映射 */
     public GreetingTemplateService.TemplateView create(Map<String, Object> body) {
-        return templates.create(text(body, "name"), text(body, "content"));
+        GreetingTemplateService.TemplateView view = templates.create(text(body, "name"), text(body, "content"));
+        greeting.invalidateAll();
+        return view;
     }
 
     @PutMapping("/{code}")
     public GreetingTemplateService.TemplateView update(@PathVariable String code,
                                                        @Valid @RequestBody TemplateWriteRequest request) {
-        return templates.update(code, request.name(), request.content());
+        GreetingTemplateService.TemplateView view = templates.update(code, request.name(), request.content());
+        greeting.invalidateAll();
+        return view;
     }
 
     /** 兼容旧调用；不参与 MVC 映射 */
     public GreetingTemplateService.TemplateView update(String code, Map<String, Object> body) {
-        return templates.update(code, text(body, "name"), text(body, "content"));
+        GreetingTemplateService.TemplateView view = templates.update(code, text(body, "name"), text(body, "content"));
+        greeting.invalidateAll();
+        return view;
     }
 
     @DeleteMapping("/{code}")
     public Map<String, Object> delete(@PathVariable String code) {
         templates.delete(code);
+        greeting.invalidateAll();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
         return result;

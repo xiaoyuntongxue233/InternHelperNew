@@ -23,7 +23,8 @@ import java.util.Set;
  * 敏感配置加解密（当前用于入库的 BYO API Key）。
  *
  * <p>密钥与密文分离：优先用环境变量 INTERNHELPER_SECRET_KEY；否则用用户主目录下的
- * ~/.internhelper/secret.key（首次启动随机生成）；两者都不可用时退回机器特征派生。
+ * ~/.internhelper/secret.key（首次启动随机生成）。密钥来源均不可用（文件不可读、
+ * 不可写或已存在但内容为空）时直接启动失败并给出配置指引，不再静默退回机器特征弱密钥。
  * 密钥文件不放在项目目录、不进 git。密文格式 enc:v1:&lt;base64(iv+cipher)&gt;，
  * 便于识别与将来升级算法；没有前缀的历史明文原样返回，下次保存时自动转为密文。</p>
  *
@@ -44,9 +45,9 @@ public class SecretCipher {
     private final SecretKeySpec key;
     private final SecureRandom random = new SecureRandom();
 
-    /** Spring 使用：按环境变量 → 密钥文件 → 机器特征的顺序解析密钥 */
+    /** Spring 使用：按环境变量 → 密钥文件（首次自动生成）的顺序解析密钥；均不可用则 fail-fast */
     public SecretCipher() {
-        this(resolveKey());
+        this(resolveKey(System.getenv(ENV_KEY), Paths.get(System.getProperty("user.home"), ".internhelper")));
     }
 
     /** 单测使用：直接注入固定密钥，避免写用户主目录 */
@@ -111,23 +112,28 @@ public class SecretCipher {
         }
     }
 
-    private static byte[] resolveKey() {
-        String env = System.getenv(ENV_KEY);
+    /**
+     * 解析密钥：环境变量 → 密钥文件（不存在则自动生成）。
+     * U-03：两者的任一环节失败都不再静默退回弱密钥，直接抛异常让启动失败；
+     * 保留首次自动生成，避免首次部署必须手工配置。抽出参数是为了让单测不依赖真实 user.home。
+     */
+    static byte[] resolveKey(String env, Path keyDir) {
         if (StringUtils.hasText(env)) {
             log.info("加密密钥来自环境变量 {}", ENV_KEY);
             return env.getBytes(StandardCharsets.UTF_8);
         }
         try {
-            Path dir = Paths.get(System.getProperty("user.home"), ".internhelper");
-            Path file = dir.resolve("secret.key");
+            Path file = keyDir.resolve("secret.key");
             if (Files.exists(file)) {
                 String text = Files.readString(file, StandardCharsets.UTF_8).trim();
-                if (StringUtils.hasText(text)) {
-                    log.info("加密来自本地密钥文件 {}", file);
-                    return Base64.getDecoder().decode(text);
+                if (!StringUtils.hasText(text)) {
+                    throw new IllegalStateException("密钥文件存在但内容为空：" + file);
                 }
+                log.info("加密密钥来自本地密钥文件 {}", file);
+                return Base64.getDecoder().decode(text);
             }
-            Files.createDirectories(dir);
+            // 首次启动：自动生成密钥文件（保留该行为，避免首次部署必须手工配置）
+            Files.createDirectories(keyDir);
             byte[] generated = new byte[32];
             new SecureRandom().nextBytes(generated);
             Files.writeString(file, Base64.getEncoder().encodeToString(generated), StandardCharsets.UTF_8);
@@ -140,18 +146,9 @@ public class SecretCipher {
             log.info("已生成加密密钥文件 {}", file);
             return generated;
         } catch (Exception e) {
-            log.warn("无法使用本地密钥文件，退回机器特征派生密钥（安全性较低）：{}", e.getMessage());
-            String machine = System.getProperty("user.name", "unknown")
-                    + "|" + hostName() + "|internhelper-secret-v1";
-            return machine.getBytes(StandardCharsets.UTF_8);
-        }
-    }
-
-    private static String hostName() {
-        try {
-            return java.net.InetAddress.getLocalHost().getHostName();
-        } catch (Exception e) {
-            return "unknown-host";
+            throw new IllegalStateException(
+                    "无法初始化加密密钥：请设置环境变量 " + ENV_KEY
+                            + "，或确保 " + keyDir.resolve("secret.key") + " 可读写。原因：" + e.getMessage(), e);
         }
     }
 }

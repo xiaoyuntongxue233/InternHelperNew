@@ -5,7 +5,7 @@
 一个把找实习流程沉淀成系统的本机工具：**岗位库 + 内置模板与 AI 润色的话术生成 + 投递记录 + 转化统计**。
 
 > 免责声明：仅用于个人求职信息管理与话术草稿生成，不含任何自动发送功能；请勿用于违反目标网站服务条款的行为。
-> 当前版本：**v0.14.3**。完整版本流水见 [CHANGELOG.md](CHANGELOG.md)。
+> 当前版本：**v0.14.4**。完整版本流水见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 快速开始
 
@@ -20,7 +20,7 @@ Git Bash：
 ```bash
 cd "/你的实际路径/intern-helper"
 export MYSQL_PASSWORD=你的密码
-java -jar ./intern-helper-0.14.3.jar
+java -jar ./intern-helper-0.14.4.jar
 ```
 
 Windows PowerShell：
@@ -28,7 +28,7 @@ Windows PowerShell：
 ```powershell
 cd "你的实际路径"
 $env:MYSQL_PASSWORD="你的密码"
-java -jar .\intern-helper-0.14.3.jar
+java -jar .\intern-helper-0.14.4.jar
 ```
 
 看到 `Started InternHelperApplication` 后打开 `http://127.0.0.1:12231/`。启动窗口保持打开，按 `Ctrl+C` 停止；不要用 `file://` 直接打开 HTML。
@@ -37,7 +37,9 @@ java -jar .\intern-helper-0.14.3.jar
 **可选环境变量**：`MYSQL_USER`（默认 root）、`CANDIDATE_SCHOOL`、`CANDIDATE_GRADE`、`GREETING_ENGINE`（RULE/AI/HYBRID）、
 `DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`PLATFORM_DEEPSEEK_API_KEY`（平台 Key）、`DEEPSEEK_API_KEY`（自带 Key）、
 `DEEPSEEK_PRICE_*_PER_1M`（单价）、`AI_ALLOWED_HOSTS`（内网模型白名单）、`SCRIPT_DIR`（外部脚本目录）、
-`NODE_EXE`、`SCRIPT_STRICT=true`（缺脚本即启动失败）、`IMPORT_DIR`。**不要把真实密码 / Key 写进仓库。**
+`NODE_EXE`、`SCRIPT_STRICT=true`（缺脚本即启动失败）、`IMPORT_DIR`、
+`GREETING_CACHE_TTL_MINUTES`（AI 话术缓存分钟数，默认 30）、`INTERNHELPER_SECRET_KEY`（加密密钥；不设时用 `~/.internhelper/secret.key`，两者皆不可用时启动失败）。
+**不要把真实密码 / Key 写进仓库。**
 
 源码构建：`mvn clean package`（本机代理不通 Maven 时清掉 `HTTP_PROXY`/`HTTPS_PROXY`），或直接用仓库自带的 `./mvnw`；
 一条命令跑完编译、测试、检查、打包与报告归档见 `scripts/ci-local.sh`。
@@ -77,7 +79,7 @@ Java 17 · Spring Boot 3.3.5 · Spring Data JPA（Hibernate 6）· MySQL 5.7 · 
 | 组 | 主要路径 |
 |---|---|
 | 岗位 | `GET/POST /api/jobs`、`GET/PUT/DELETE /api/jobs/{id}`、`/api/jobs/batch/*`（greeting / status / delete / contacted / favorite） |
-| 话术 | `GET/PUT /api/jobs/{id}/greeting`、`GET /api/jobs/{id}/greetings`、`/api/greeting-templates*` |
+| 话术 | `GET/PUT /api/jobs/{id}/greeting`（`?force=true` 重新生成、绕过缓存）、`GET /api/jobs/{id}/greetings`、`/api/greeting-templates*` |
 | 看板与收藏 | `/api/jobs/kanban`、`/api/jobs/chat-stage/*`、`/api/jobs/{id}/favorite`、`/api/favorites/count` |
 | 导入与抽取 | `/api/import/preview`、`/api/import/jobs`、`/api/jobs/extract`、`/api/jobs/extract/url*` |
 | 统计与设置 | `/api/stats*`、`/api/settings*`（含 `test-connection`） |
